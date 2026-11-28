@@ -1,30 +1,59 @@
-"""The one C3 background scheduler (C3-12, Rev4 §5).
+"""C3 background jobs coordinated across every worker copy (C3-12, Rev4 §5).
 
-A single APScheduler ``BackgroundScheduler`` in the worker process drives all three nightly
-jobs: the activity baseline (``run_baseline_job``, deferred here from 8b), the integrity check
-across all tenants, and the backup to S3 (C3-14). Keeping them on one scheduler is deliberate —
-there is exactly one scheduler story in C3, and it lives here.
+Each worker process has an APScheduler ``BackgroundScheduler`` that drives all three nightly
+jobs: the activity baseline, the integrity check across all tenants, and the backup to S3.
+Postgres transaction advisory locks ensure only one worker runs each job at a time.
 
-The jobs are idempotent (baseline ``$set``s computed values; integrity is read-only + records a
-report row; backup writes date-keyed S3 objects), so a missed-then-caught-up fire is harmless.
-When scaling to several workers set ``C3_SCHEDULER_ENABLED=false`` on the extra workers so the
-jobs fire on exactly one instance.
+Baseline ``$set``s computed values and backup writes date-keyed S3 objects, so both are
+idempotent. Integrity skips when an all-tenant report started in the last ten minutes, so a
+second worker firing just after the first finishes does not write a duplicate result.
 """
 
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from homeai_common import db, mongo
+from sqlalchemy import select
 
 from app.jobs.backup import run_backup_job
+from app.jobs.lock import BACKUP_LOCK, BASELINE_LOCK, INTEGRITY_LOCK, advisory_lock
+from app.models.orm import IntegrityReport
 from app.repositories.integrity_repo import CheckAlreadyRunning, IntegrityRepo
 from app.services import integrity_service
 from app.services.activity_service import run_baseline_job
 from app.settings import Settings
 
 logger = logging.getLogger("c3.scheduler")
+INTEGRITY_RECENT_WINDOW = timedelta(minutes=10)
+
+
+def _integrity_ran_recently() -> bool:
+    cutoff = datetime.now(UTC) - INTEGRITY_RECENT_WINDOW
+    with db.session_scope() as session:
+        stmt = (
+            select(IntegrityReport.report_id)
+            .where(IntegrityReport.scope["tenant_id"].astext.is_(None))
+            .where(IntegrityReport.started_at >= cutoff)
+            .limit(1)
+        )
+        return session.execute(stmt).first() is not None
+
+
+def _run_locked(name: str, key: int, fn: Callable[..., Any], *args: Any) -> Any:
+    """Run one scheduled job while this process owns its cross-worker Postgres lock."""
+    with advisory_lock(db.get_engine(), key) as held:
+        if not held:
+            logger.info("%s skipped: another copy is running it", name)
+            return None
+        if key == INTEGRITY_LOCK and _integrity_ran_recently():
+            logger.info("%s skipped: an all-tenant report started recently", name)
+            return None
+        return fn(*args)
 
 
 def run_integrity_job(mongo_db) -> int:
@@ -57,22 +86,22 @@ def build_scheduler(settings: Settings, mongo_db) -> BackgroundScheduler:
     scheduler = BackgroundScheduler(timezone="UTC")
 
     scheduler.add_job(
-        run_baseline_job,
+        _run_locked,
         trigger="cron",
         hour=settings.baseline_job_hour,
         minute=0,
-        args=[mongo_db],
+        args=["baseline", BASELINE_LOCK, run_baseline_job, mongo_db],
         id="baseline",
         replace_existing=True,
         max_instances=1,
         coalesce=True,
     )
     scheduler.add_job(
-        run_integrity_job,
+        _run_locked,
         trigger="cron",
         hour=settings.integrity_job_hour,
         minute=0,
-        args=[mongo_db],
+        args=["integrity", INTEGRITY_LOCK, run_integrity_job, mongo_db],
         id="integrity",
         replace_existing=True,
         max_instances=1,
@@ -81,11 +110,11 @@ def build_scheduler(settings: Settings, mongo_db) -> BackgroundScheduler:
     # Nightly backup to S3 (C3-14). Takes settings (s3 bucket, db + mongo URIs); it shells out to
     # pg_dump/mongodump with the URI directly. Only registered when S3 looks configured.
     scheduler.add_job(
-        run_backup_job,
+        _run_locked,
         trigger="cron",
         hour=settings.backup_job_hour,
         minute=0,
-        args=[settings],
+        args=["backup", BACKUP_LOCK, run_backup_job, settings],
         id="backup",
         replace_existing=True,
         max_instances=1,
