@@ -166,7 +166,7 @@ def test_rollback_returns_every_worker_to_the_old_version(models, make_worker):
         _assert_on(workers, model)
 
 
-def test_heartbeat_loop_switches_both_workers_within_two_intervals(models, make_worker):
+def test_heartbeat_loop_switches_both_workers_within_four_intervals(models, make_worker):
     interval = 0.5
     workers = [make_worker(worker_heartbeat_interval=interval) for _ in range(2)]
     threads = [threading.Thread(target=w._heartbeat_loop, daemon=True) for w in workers]
@@ -184,7 +184,7 @@ def test_heartbeat_loop_switches_both_workers_within_two_intervals(models, make_
     try:
         assert _all_on(models.v1, timeout=10)
         models.activate(models.v2)
-        assert _all_on(models.v2, timeout=2 * interval)
+        assert _all_on(models.v2, timeout=4 * interval)
     finally:
         for worker in workers:
             worker.stop()

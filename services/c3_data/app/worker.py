@@ -121,8 +121,10 @@ class Worker:
 
     def _heartbeat_loop(self) -> None:
         while not self._stop.is_set():
-            with contextlib.suppress(Exception):
+            try:
                 self.reload_model_if_changed()
+            except Exception:
+                logger.warning("model reload failed; keeping current model", exc_info=True)
             self.write_heartbeat()
             self._stop.wait(self.settings.worker_heartbeat_interval)
 
@@ -136,12 +138,13 @@ class Worker:
         media_id = ev["_id"]
         try:
             try:
+                model = self._model  # read once: the heartbeat thread may swap it mid-call
                 detection = self.pipeline.classify(
                     ev,
-                    self._model,
+                    model,
                     self.cache.runner,
                     self.cache.mapper,
-                    self._model["label_map"],
+                    model["label_map"],
                 )
             except DetectionExistsError:
                 # Stored by an earlier attempt that failed (or crashed) before the clip was
