@@ -130,7 +130,7 @@ docker pull "$${ECR_REGISTRY}/$${PROJECT}/c3-worker:$${IMAGE_TAG}" \
   || docker pull "$${ECR_REGISTRY}/$${PROJECT}/c3-data:$${IMAGE_TAG}" \
   || echo "[warn] ECR pull failed — falling back to --build (slow on boot)"
 
-COMPOSE=(docker compose -f infra/docker-compose.yml -f infra/docker-compose.prod.yml)
+COMPOSE=(docker compose -f infra/docker-compose.yml -f infra/docker-compose.prod.yml --env-file "$${APP_DIR}/.env")
 # Worker hosts: no mongo/caddy when Atlas is configured (A-2). Until then, start
 # mongo only if MONGO_HOST still points at the compose service name.
 # Prefer --profile worker once S-1 lands; today use explicit service + c3 profile.
