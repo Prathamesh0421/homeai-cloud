@@ -134,7 +134,7 @@ COMPOSE=(docker compose -f infra/docker-compose.yml -f infra/docker-compose.prod
 # Worker hosts: no mongo/caddy when Atlas is configured (A-2). Until then, start
 # mongo only if MONGO_HOST still points at the compose service name.
 # Prefer --profile worker once S-1 lands; today use explicit service + c3 profile.
-"$${COMPOSE[@]}" --profile c3 up -d --no-build c3-worker \
-  || "$${COMPOSE[@]}" --profile c3 up -d --build c3-worker
+# No --build fallback: the prod overlay sets `image:` to ECR repos.
+"$${COMPOSE[@]}" --profile c3 up -d --no-build c3-worker
 
 echo "[user-data-worker] done $(date -u +%Y-%m-%dT%H:%MZ)"

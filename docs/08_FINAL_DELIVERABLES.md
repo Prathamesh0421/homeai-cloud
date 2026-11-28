@@ -109,13 +109,13 @@ everything when idle, destroy after grading (`06` §6).
 | I-1 C1 → C3 | Ekant + Renuka | done (`tests/integration/test_c1_clips.py`, green locally) |
 | I-2, I-3 C3/C4 → C2 | Prathamesh | done (`tests/integration/test_c2_detections.py`, green on EC2) |
 | I-4 C2 → C1 clip | Prathamesh + Ekant | done (`tests/integration/test_c1_clips.py`, green locally) |
-| I-5 dashboards | Mohit | to do |
+| I-5 dashboards | Mohit | done (`tests/integration/test_c4_dashboard.py`; C4 reads upstream stats with its own service token — #38; compose-stop variant gated by `HOMEAI_ALLOW_COMPOSE_STOP=1`) |
 | I-6 tenant isolation | all | to do |
-| I-7 revocation | Mohit | to do |
+| I-7 revocation | Mohit | done (`tests/integration/test_c4_revocation.py`; S-6 60 s cache in `homeai_common`) |
 | I-8 worker scale | Renuka | to do (with S-7) |
 | E2E-1 test + `web/e2e/e2e-intrusion.spec.ts` | all (C4 leads the UI spec) | to do |
 | Playwright `c1-feed-setup`, `c3-model-activate`, `c4-login-settings` | Ekant, Renuka, Mohit | `c1-feed-setup` done (C1-14); others to do (`c2-alert-lifecycle` done) |
-| Accessibility pass (keyboard-only) per page | each owner | C1 pages done (focus into/out of forms, dialog focus trap, sortable headers, labelled Play); C2 pages done (focus after alert actions, false-positive dialog trap, named row controls, visible filter focus, field errors announced and focused); C3/C4 to do |
+| Accessibility pass (keyboard-only) per page | each owner | C1 pages done (focus into/out of forms, dialog focus trap, sortable headers, labelled Play); C2 pages done (focus after alert actions, false-positive dialog trap, named row controls, visible filter focus, field errors announced and focused); C3 to do; C4 pages done (headings refocused after actions, aria-invalid + first-error focus on settings/tenants forms, labelled icon-only buttons) |
 | README: architecture, setup, demo accounts, dataset credits (ESC-50, YAMNet/AudioSet) | Mohit | partly done |
 | Backups: restore drill on AWS | Renuka | to do |
 

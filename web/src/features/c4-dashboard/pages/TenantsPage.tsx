@@ -4,7 +4,7 @@
  * House counts use seed house IDs until C1 GET /houses ships (REPLACE_WHEN_C1).
  */
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createTenant, fetchTenants, type Tenant } from "../../../api/c4";
@@ -28,6 +28,9 @@ export default function TenantsPage() {
   const toasts = useToasts();
   const qc = useQueryClient();
   const navigate = useNavigate();
+  // Keyboard focus target after a create: the dialog closes and the new tenant navigates to its
+  // detail page, so on a failed create focus lands on the heading instead of <body>.
+  const heading = useRef<HTMLHeadingElement>(null);
   const tenantsQ = useQuery({ queryKey: ["c4", "tenants"], queryFn: fetchTenants });
   const [showCreateTenant, setShowCreateTenant] = useState(false);
   const [tenantForm, setTenantForm] = useState({ name: "", timezone: "America/Los_Angeles" });
@@ -46,6 +49,7 @@ export default function TenantsPage() {
         tone: "error",
         message: e instanceof ApiError ? e.message : "Create tenant failed",
       });
+      heading.current?.focus();
     },
   });
 
@@ -83,7 +87,9 @@ export default function TenantsPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-ink">Tenants & users</h1>
+          <h1 ref={heading} tabIndex={-1} className="text-2xl font-semibold tracking-tight text-ink focus:outline-none">
+            Tenants & users
+          </h1>
           <p className="mt-1 text-sm text-muted">Manage tenants and the people who belong to them.</p>
         </div>
         <Button onClick={() => setShowCreateTenant(true)}>New tenant</Button>

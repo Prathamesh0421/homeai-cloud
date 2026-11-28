@@ -2,7 +2,7 @@
  *  Reached from TenantsPage rows. Cloud-staff only.
  */
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -41,6 +41,9 @@ export default function TenantDetailPage() {
   const { tenantId = "" } = useParams();
   const toasts = useToasts();
   const qc = useQueryClient();
+  // Keyboard focus target after deactivate/unlock: the pressed button is gone (deactivate)
+  // or the row re-renders, so focus would fall to <body>. The heading is the stable anchor.
+  const heading = useRef<HTMLHeadingElement>(null);
   const tenantsQ = useQuery({ queryKey: ["c4", "tenants"], queryFn: fetchTenants });
   const tenant = tenantsQ.data?.find((t) => t.tenant_id === tenantId);
 
@@ -94,6 +97,8 @@ export default function TenantDetailPage() {
       qc.invalidateQueries({ queryKey: ["c4", "tenant-users", tenantId] });
       setConfirm(null);
       toasts.push({ tone: "success", message: vars.action === "deactivate" ? "User deactivated" : "User unlocked" });
+      // The deactivate button is gone with the row's state change; land focus on the heading.
+      heading.current?.focus();
     },
     onError: (e: unknown) => {
       toasts.push({ tone: "error", message: e instanceof ApiError ? e.message : "Update failed" });
@@ -125,12 +130,13 @@ export default function TenantDetailPage() {
     },
     {
       key: "actions",
-      header: "",
+      header: <span className="sr-only">Actions</span>,
       render: (r) => (
         <div className="flex justify-end gap-3">
           <button
             type="button"
             className="text-xs text-muted hover:text-ink hover:underline"
+            aria-label={`Unlock user ${r.email}`}
             onClick={(e) => {
               e.stopPropagation();
               setConfirm({ user: r, action: "unlock" });
@@ -142,6 +148,7 @@ export default function TenantDetailPage() {
             <button
               type="button"
               className="text-xs text-danger hover:underline"
+              aria-label={`Deactivate user ${r.email}`}
               onClick={(e) => {
                 e.stopPropagation();
                 setConfirm({ user: r, action: "deactivate" });
@@ -170,7 +177,9 @@ export default function TenantDetailPage() {
 
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-ink">{tenant?.name ?? "Tenant"}</h1>
+          <h1 ref={heading} tabIndex={-1} className="text-2xl font-semibold tracking-tight text-ink focus:outline-none">
+            {tenant?.name ?? "Tenant"}
+          </h1>
           <p className="mt-1 text-sm text-muted">{tenant?.timezone}</p>
         </div>
         <Button onClick={() => setShowCreateUser(true)}>Add user</Button>
