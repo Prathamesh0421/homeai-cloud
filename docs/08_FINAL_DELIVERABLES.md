@@ -110,7 +110,7 @@ everything when idle, destroy after grading (`06` §6).
 | I-2, I-3 C3/C4 → C2 | Prathamesh | done (`tests/integration/test_c2_detections.py`, green on EC2) |
 | I-4 C2 → C1 clip | Prathamesh + Ekant | done (`tests/integration/test_c1_clips.py`, green locally) |
 | I-5 dashboards | Mohit | to do |
-| I-6 tenant isolation | all | to do |
+| I-6 tenant isolation | all | C1 done (`tests/integration/test_c1_tenant_isolation.py`, green locally: Sunrise owner and Oak owner vs Maple; lists, by-id 404, staff routes 403); C2–C4 to do |
 | I-7 revocation | Mohit | to do |
 | I-8 worker scale | Renuka | to do (with S-7) |
 | E2E-1 test + `web/e2e/e2e-intrusion.spec.ts` | all (C4 leads the UI spec) | to do |
