@@ -250,6 +250,15 @@ YAMNet loading: `hub.load("/models/yamnet/1")` (downloaded at build from TF Hub/
 class names from `model.class_map_path()`. Warm up once at start (inference on 1 s of zeros). Keep the
 model in a process-level cache keyed by `model_id`; label map changes need no TF reload.
 
+**Activation window with several copies (S-6).** The active row in `c3.ml_models` is the only shared state; each
+copy has its own cache. An activation (a rollback is an activation of an earlier version) reaches:
+- every **worker** within one heartbeat (`worker_heartbeat_interval`, default 10 s) plus model load and warm-up
+  time. The heartbeat that loads the model also reports the new version to the deployment panel. A clip already
+  being classified finishes on the old model. If the load fails, the worker keeps the old model and retries on
+  the next heartbeat.
+- every **API copy** on its next inference request: the active model is read from PostgreSQL on each request.
+  That first request also pays the load time.
+
 ---
 ## 6. UI (feature folder `c3-data`)
 | Page | Key elements | API |
