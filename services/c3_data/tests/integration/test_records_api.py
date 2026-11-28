@@ -11,6 +11,7 @@ by a unique tenant id per run (teardown deletes only this run's docs).
 from __future__ import annotations
 
 import os
+import time
 import uuid
 from datetime import UTC, datetime
 
@@ -19,8 +20,10 @@ from app.main import create_app
 from app.settings import Settings
 from fastapi.testclient import TestClient
 from homeai_common import auth
+from homeai_common import db as sql_db
 from homeai_common.auth import JwksCache
 from homeai_common.testing import make_test_keys, mint_user_token
+from sqlalchemy import create_engine, text
 
 pytestmark = pytest.mark.integration
 
@@ -29,6 +32,20 @@ def _require(reason: str):
     if os.environ.get("CI") == "true":
         pytest.fail(f"integration store required on CI: {reason}", pytrace=False)
     pytest.skip(reason)
+
+
+@pytest.fixture(autouse=True)
+def clean_rate_limit_hits():
+    pg = os.environ.get("DATABASE_URL_C3")
+    if not pg:
+        _require("DATABASE_URL_C3 not set")
+    engine = create_engine(pg, future=True)
+    with engine.begin() as conn:
+        conn.execute(text("DELETE FROM c3.rate_limit_hits"))
+    yield
+    with engine.begin() as conn:
+        conn.execute(text("DELETE FROM c3.rate_limit_hits"))
+    engine.dispose()
 
 
 @pytest.fixture
@@ -78,12 +95,14 @@ def client_and_db(monkeypatch):
 
     monkeypatch.setattr(auth, "_default_cache", _StaticJwks())
 
-    def header(role, tenant_id=None, house_ids=()):
+    def header(role, tenant_id=None, house_ids=(), user_id=None):
+        monkeypatch.setattr(auth, "_default_cache", _StaticJwks())
         return {
             "Authorization": "Bearer "
             + mint_user_token(
                 private,
                 kid="test-key",
+                user_id=user_id,
                 role=role,
                 tenant_id=tenant_id or run_tenant,
                 house_ids=list(house_ids),
@@ -221,11 +240,67 @@ def test_detections_stats_group_by_top_label(client_and_db):
 
 def test_rate_limit_429(client_and_db):
     client, _db, header, _t = client_and_db
-    h = header("cloud_staff")
-    # The limiter allows 60/min/user; the 61st in the same window is blocked.
-    statuses = [client.get("/api/v1/records/detections", headers=h).status_code for _ in range(61)]
-    assert 429 in statuses
-    assert statuses.count(200) <= 60
+    user_id = str(uuid.uuid4())
+    h = header("cloud_staff", user_id=user_id)
+    with sql_db.session_scope() as session:
+        session.execute(
+            text(
+                "INSERT INTO c3.rate_limit_hits (bucket, key, window_start, hits) "
+                "VALUES ('records', :key, "
+                "to_timestamp(floor(extract(epoch FROM now()) / 60) * 60), 60)"
+            ),
+            {"key": user_id},
+        )
+    response = client.get("/api/v1/records/detections", headers=h)
+    assert response.status_code == 429
+    assert response.json()["error"]["code"] == "rate_limited"
+    assert response.json()["error"]["details"]["retry_after"] >= 1
+    assert int(response.headers["Retry-After"]) >= 1
+
+
+def _avoid_window_rollover(min_seconds_left: int = 15) -> None:
+    """Windows are fixed 60 s on the database clock: don't start counting near the end of one."""
+    query = text("SELECT 60 - mod(extract(epoch FROM now()), 60)")
+    with sql_db.session_scope() as session:
+        left = float(session.execute(query).scalar_one())
+    if left < min_seconds_left:
+        time.sleep(left + 0.1)
+
+
+def test_rate_limit_shared_across_two_app_instances(client_and_db):
+    first, _db, header, _t = client_and_db
+    second_app = create_app(first.app.state.settings)
+    user_id = str(uuid.uuid4())
+
+    with TestClient(second_app, raise_server_exceptions=False) as second:
+        h = header("cloud_staff", user_id=user_id)
+        _avoid_window_rollover()
+        for _ in range(30):
+            assert first.get("/api/v1/records/detections", headers=h).status_code == 200
+            assert second.get("/api/v1/records/detections", headers=h).status_code == 200
+        response = first.get("/api/v1/records/detections", headers=h)
+
+    assert response.status_code == 429
+    assert int(response.headers["Retry-After"]) >= 1
+
+
+def test_rate_limit_database_failure_logs_and_allows(client_and_db, monkeypatch):
+    from app.api import records
+
+    client, _db, header, _t = client_and_db
+    warnings: list[str] = []
+
+    def fail(*_args):
+        raise RuntimeError("database unavailable")
+
+    monkeypatch.setattr(client.app.state.records_limiter, "hit", fail)
+    monkeypatch.setattr(
+        records.logger, "warning", lambda message, **_kwargs: warnings.append(message)
+    )
+    response = client.get("/api/v1/records/detections", headers=header("cloud_staff"))
+
+    assert response.status_code == 200
+    assert warnings == ["records rate limiter failed; allowing request"]
 
 
 # -- review item 2: stats honours the owner's house scope ----------------------------------

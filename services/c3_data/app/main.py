@@ -26,7 +26,7 @@ from app.api import (
 from app.db.mongo_indexes import ensure_indexes
 from app.ml.model_cache import ModelCache
 from app.services.model_registry import bundled_class_names
-from app.services.rate_limit import SlidingWindowLimiter
+from app.services.rate_limit import PostgresRateLimiter
 from app.settings import SERVICE_NAME, Settings, get_settings
 
 RECORDS_RATE_LIMIT_PER_MIN = 60
@@ -82,7 +82,9 @@ def create_app(
     if not getattr(app.state, "class_names", None):
         app.state.class_names = []
     # Per-user limiter for the Records API (> 60/min/user -> 429).
-    app.state.records_limiter = SlidingWindowLimiter(RECORDS_RATE_LIMIT_PER_MIN, window_s=60)
+    app.state.records_limiter = PostgresRateLimiter(
+        "records", limit=RECORDS_RATE_LIMIT_PER_MIN, window_s=60
+    )
     install_error_handlers(app)
     app.add_middleware(RequestIdMiddleware)
 

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, Query, Request
+from homeai_common import db
 from homeai_common.auth import Principal, current_principal
 from homeai_common.errors import ApiError
 from homeai_common.pagination import Envelope, Page, PageParams, data_response, page_response
@@ -13,11 +15,12 @@ from pymongo.database import Database
 from app.api.deps import get_mongo, get_reader_connection, get_records_limiter
 from app.schemas.common import UuidStr
 from app.schemas.records import Record
-from app.services.rate_limit import SlidingWindowLimiter
+from app.services.rate_limit import PostgresRateLimiter
 from app.services.record_query import RecordQuery
 from app.services.record_scope import record_scope
 
 router = APIRouter(prefix="/api/v1/records", tags=["records"])
+logger = logging.getLogger("c3.records")
 
 RECORD_ROLES = frozenset({"house_owner", "iot_staff", "cloud_staff"})
 
@@ -55,9 +58,14 @@ def records_principal(principal: Principal = Depends(current_principal)) -> Prin
     raise ApiError(403, "forbidden", "not allowed to browse records")
 
 
-def _rate_limit(principal: Principal, limiter: SlidingWindowLimiter) -> None:
+def _rate_limit(principal: Principal, limiter: PostgresRateLimiter) -> None:
     key = principal.sub or "anon"
-    retry = limiter.hit(key)
+    try:
+        with db.session_scope() as session:
+            retry = limiter.hit(session, key)
+    except Exception:
+        logger.warning("records rate limiter failed; allowing request", exc_info=True)
+        return
     if retry:
         raise ApiError(
             429,
@@ -94,7 +102,7 @@ def list_records(
     principal: Principal = Depends(records_principal),
     reader_conn=Depends(get_reader_connection),
     mongo: Database = Depends(get_mongo),
-    limiter: SlidingWindowLimiter = Depends(get_records_limiter),
+    limiter: PostgresRateLimiter = Depends(get_records_limiter),
 ) -> dict:
     _rate_limit(principal, limiter)
     parsed = _parse_filter(filter_)
@@ -126,7 +134,7 @@ def get_record(
     principal: Principal = Depends(records_principal),
     reader_conn=Depends(get_reader_connection),
     mongo: Database = Depends(get_mongo),
-    limiter: SlidingWindowLimiter = Depends(get_records_limiter),
+    limiter: PostgresRateLimiter = Depends(get_records_limiter),
 ) -> dict:
     _rate_limit(principal, limiter)
     # UUID-keyed entities: reject a non-UUID id as 422 up front (SQL would 500; the UUID-keyed
