@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
 import time
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
@@ -136,14 +137,22 @@ class RevocationCache:
         self._jtis: set[str] = set()
         self._fetched_at: float = 0.0
         self._ever_fetched = False
+        # One refresh per process per TTL window under concurrent load
+        # (Prathamesh #33 note #2): the lock guards _refresh, and get()
+        # re-checks the TTL inside it so only the first waiter fetches.
+        self._lock = threading.Lock()
 
     def invalidate(self) -> None:
         """Drop the TTL so the next ``get()`` refetches (tests / forced refresh)."""
-        self._fetched_at = 0.0
+        with self._lock:
+            self._fetched_at = 0.0
 
     def get(self) -> set[str]:
         if (not self._ever_fetched) or (time.time() - self._fetched_at) > self.ttl_seconds:
-            self._refresh()
+            with self._lock:
+                # Re-check inside the lock: a previous holder may have just refreshed.
+                if (not self._ever_fetched) or (time.time() - self._fetched_at) > self.ttl_seconds:
+                    self._refresh()
         return set(self._jtis)
 
     def _refresh(self) -> None:

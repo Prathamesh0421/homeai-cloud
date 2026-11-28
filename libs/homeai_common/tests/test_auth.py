@@ -144,6 +144,55 @@ def test_revocation_cache_fetches_and_ttl(keys, monkeypatch):
     assert calls["n"] == 2
 
 
+def test_revocation_cache_concurrent_refresh_calls_once(keys, monkeypatch):
+    """Under concurrent get() calls when TTL expired, _refresh runs once (Prathamesh #33 note #2)."""
+    import threading
+
+    from homeai_common.auth import configure_revocation
+
+    jti = str(uuid4())
+    calls = {"n": 0}
+    barrier = threading.Event()
+
+    def fake_get(url, headers=None, params=None, timeout=None):
+        calls["n"] += 1
+        # Hold the first call so other waiters queue on the lock.
+        if calls["n"] == 1:
+            barrier.wait(timeout=5)
+
+        class _Resp:
+            def raise_for_status(self):
+                return None
+
+            def json(self):
+                return {"data": {"jti": [jti]}}
+
+        return _Resp()
+
+    monkeypatch.setattr(auth.httpx, "get", fake_get)
+    cache = configure_revocation(
+        "http://c4-test/api/v1/auth/revoked",
+        lambda: "svc-token",
+        ttl_seconds=60,
+    )
+    # Force expiry so every get() wants to refresh.
+    cache.invalidate()
+
+    results: list[set[str]] = []
+    threads = [threading.Thread(target=lambda: results.append(cache.get())) for _ in range(8)]
+    for t in threads:
+        t.start()
+    # Let the first refresh proceed past the barrier.
+    barrier.set()
+    for t in threads:
+        t.join(timeout=5)
+
+    assert len(results) == 8
+    assert all(jti in r for r in results)
+    # Exactly one refresh across 8 concurrent callers within one TTL window.
+    assert calls["n"] == 1
+
+
 def test_parse_revoked_payload_shapes():
     from homeai_common.auth import _parse_revoked_payload
 

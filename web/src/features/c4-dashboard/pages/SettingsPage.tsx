@@ -2,7 +2,7 @@
  * Services & Settings (C4-12): toggles, quiet hours, sensitivity, emergency contacts.
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { MoreHorizontal, Plus } from "lucide-react";
 import {
@@ -82,6 +82,9 @@ export default function SettingsPage() {
   const { session } = useAuth();
   const toasts = useToasts();
   const qc = useQueryClient();
+  // Keyboard focus target after a save or delete: the pressed control is disabled or gone
+  // afterwards, so focus would fall to <body>. The heading is the page's stable anchor.
+  const heading = useRef<HTMLHeadingElement>(null);
 
   const houses = useMemo(
     () => houseOptionsFor(session?.role ?? "", session?.houseIds ?? []),
@@ -132,6 +135,7 @@ export default function SettingsPage() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["c4", "settings", houseId] });
       toasts.push({ tone: "success", message: "Settings saved" });
+      heading.current?.focus();
     },
     onError: (e: unknown) => {
       const msg = e instanceof ApiError ? e.message : "Save failed";
@@ -174,6 +178,8 @@ export default function SettingsPage() {
       qc.invalidateQueries({ queryKey: ["c4", "contacts", houseId] });
       setDeleteId(null);
       toasts.push({ tone: "success", message: "Contact removed" });
+      // The dropdown trigger that opened the confirm dialog is gone with the row; land on the heading.
+      heading.current?.focus();
     },
     onError: (e: unknown) => {
       toasts.push({
@@ -221,7 +227,9 @@ export default function SettingsPage() {
     <div className="space-y-6 pb-20">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-ink">Services & Settings</h1>
+          <h1 ref={heading} tabIndex={-1} className="text-2xl font-semibold tracking-tight text-ink focus:outline-none">
+            Services & Settings
+          </h1>
           <p className="mt-1 text-sm text-muted">
             Choose which sounds trigger alerts, set quiet hours, and manage who gets notified.
           </p>
@@ -229,7 +237,8 @@ export default function SettingsPage() {
         <label className="text-sm text-muted">
           House{" "}
           <select
-            className="ml-1.5 rounded-md border border-border-strong bg-surface px-2.5 py-1.5 text-sm text-ink"
+            className="ml-1.5 rounded-md border border-border-strong bg-surface px-2.5 py-1.5 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-accent focus:ring-offset-1"
+            aria-label="House"
             value={houseId}
             onChange={(e) => setHouseId(e.target.value)}
           >
@@ -267,7 +276,7 @@ export default function SettingsPage() {
                   <Switch
                     checked={on}
                     onCheckedChange={() => toggleService(s.code)}
-                    aria-label={`Enable ${s.label}`}
+                    aria-label={`${s.label} alerts`}
                   />
                 </li>
               );

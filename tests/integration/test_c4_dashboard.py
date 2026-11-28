@@ -119,6 +119,12 @@ def test_i5_summary_kpis_match_upstream_stats(stack):
 
 def test_i5_summary_marks_c3_unavailable_when_stopped(stack):
     """Stopping c3-data → ``meta.unavailable`` contains ``c3``; other KPIs still present."""
+    # The compose stop only does the right thing when pytest is run on the same
+    # host as the stack (e.g. on EC2). Against a remote ALB from a laptop it
+    # would stop a *local* container (or none) and the assertion would hang.
+    # Gate it behind HOMEAI_ALLOW_COMPOSE_STOP=1 so CI / laptops skip it.
+    if os.environ.get("HOMEAI_ALLOW_COMPOSE_STOP") != "1":
+        pytest.skip("set HOMEAI_ALLOW_COMPOSE_STOP=1 to run the compose-stop variant")
     token = stack.user_token(OPS)
     # Warm path while healthy.
     healthy = stack.call("GET", "/api/v1/dashboard/summary", token, params={"range": "24h"})

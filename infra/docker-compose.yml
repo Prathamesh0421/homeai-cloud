@@ -79,6 +79,7 @@ services:
     env_file: ../.env
     environment:
       RUN_MIGRATIONS: "1"
+      SERVICE_CLIENT_ID: c4-dashboard
     ports:
       - "8004:8004"
     depends_on:
@@ -102,6 +103,7 @@ services:
     env_file: ../.env
     environment:
       RUN_MIGRATIONS: "1"
+      SERVICE_CLIENT_ID: c1-iot
     ports:
       - "8001:8001"
     depends_on:
@@ -123,6 +125,7 @@ services:
     environment:
       RUN_MIGRATIONS: "1"
       NOTIFIER: log
+      SERVICE_CLIENT_ID: c2-alerts
     ports:
       - "8002:8002"
     depends_on:
@@ -143,6 +146,7 @@ services:
     environment:
       RUN_MIGRATIONS: "1"
       HANDOFF_MODE: log
+      SERVICE_CLIENT_ID: c3-data
     ports:
       - "8003:8003"
     depends_on:
@@ -164,6 +168,7 @@ services:
     env_file: ../.env
     environment:
       HANDOFF_MODE: log
+      SERVICE_CLIENT_ID: c3-worker
     depends_on:
       c3-data:
         condition: service_healthy
