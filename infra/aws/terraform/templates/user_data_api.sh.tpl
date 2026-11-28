@@ -160,10 +160,10 @@ COMPOSE=(docker compose -f infra/docker-compose.yml -f infra/docker-compose.prod
 # API tier: gateway + app services. Prefer explicit service list so c3-worker
 # (same profile "c3" today) is not started on API hosts. When S-1 adds an
 # `api` profile, switch to: --profile api up -d
+# No --build fallback: the prod overlay sets `image:` to ECR repos, so
+# --no-build pulls/uses them. Building C3/TensorFlow at boot is too slow.
 "$${COMPOSE[@]}" --profile gateway --profile c1 --profile c3 \
   up -d --no-build \
-  mongo caddy c4-dashboard c1-iot c2-alerts c3-data \
-  || "$${COMPOSE[@]}" --profile gateway --profile c1 --profile c3 up -d --build \
-       mongo caddy c4-dashboard c1-iot c2-alerts c3-data
+  mongo caddy c4-dashboard c1-iot c2-alerts c3-data
 
 echo "[user-data-api] done $(date -u +%Y-%m-%dT%H:%MZ)"

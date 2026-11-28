@@ -1,6 +1,6 @@
 /** System Dashboard (C4-13): cloud_staff KPIs + charts + 24h severity timeline. */
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
@@ -110,6 +110,9 @@ export default function OpsDashboard() {
   const [range, setRange] = useState<DashboardRange>("24h");
   const [tenantId, setTenantId] = useState(ALL);
   const [houseId, setHouseId] = useState(ALL);
+  // Keyboard focus target: the heading is the safe place for focus to land after the
+  // auto-refresh or a filter change, instead of falling to <body>.
+  const heading = useRef<HTMLHeadingElement>(null);
 
   const tenantsQ = useQuery({ queryKey: ["c4", "tenants"], queryFn: fetchTenants });
 
@@ -147,7 +150,9 @@ export default function OpsDashboard() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-semibold tracking-tight text-ink">System dashboard</h1>
+        <h1 ref={heading} tabIndex={-1} className="text-2xl font-semibold tracking-tight text-ink focus:outline-none">
+          System dashboard
+        </h1>
         <p className="mt-1 text-sm text-muted">Live activity across all tenants and houses.</p>
       </div>
 
@@ -294,7 +299,11 @@ export default function OpsDashboard() {
             {(data?.recent_alerts ?? []).map((a) => (
               <li key={a.alert_id} className="flex items-center gap-2 py-2.5 text-sm">
                 <SeverityBadge severity={a.severity as "critical" | "high" | "medium" | "low"} />
-                <Link to={`/alerts/${a.alert_id}`} className="font-medium text-ink hover:underline">
+                <Link
+                  to={`/alerts/${a.alert_id}`}
+                  className="font-medium text-ink hover:underline"
+                  aria-label={`View ${a.alert_type_code} alert${a.house_name ? ` at ${a.house_name}` : ""}`}
+                >
                   {a.alert_type_code}
                 </Link>
                 <span className="ml-auto text-xs text-muted">{a.house_name}</span>

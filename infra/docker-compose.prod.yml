@@ -38,10 +38,12 @@ services:
       - mongo-data:/data/db
 
   c4-dashboard:
+    image: ${C4_IMAGE:-homeai-c4-dashboard}
     environment:
       RUN_MIGRATIONS: "1"
       # Default off for prod; set DEMO_MODE=1 in .env only for the live demo (A-0).
       DEMO_MODE: ${DEMO_MODE:-0}
+      SERVICE_CLIENT_ID: c4-dashboard
     depends_on: !override
       mongo:
         condition: service_healthy
@@ -51,9 +53,11 @@ services:
         required: false
 
   c1-iot:
+    image: ${C1_IMAGE:-homeai-c1-iot}
     environment:
       RUN_MIGRATIONS: "1"
       DEMO_MODE: ${DEMO_MODE:-0}
+      SERVICE_CLIENT_ID: c1-iot
       # Demo: the online -> offline flip shows within seconds (default 60 s).
       C1_CONNECTIVITY_INTERVAL_S: "10"
     depends_on:
@@ -61,29 +65,36 @@ services:
         condition: service_healthy
 
   c2-alerts:
+    image: ${C2_IMAGE:-homeai-c2-alerts}
     environment:
       RUN_MIGRATIONS: "1"
       NOTIFIER: sns
       DEMO_MODE: ${DEMO_MODE:-0}
+      SERVICE_CLIENT_ID: c2-alerts
     depends_on:
       c4-dashboard:
         condition: service_healthy
 
   c3-data:
+    image: ${C3_IMAGE:-homeai-c3-data}
     environment:
       RUN_MIGRATIONS: "1"
       HANDOFF_MODE: call
       DEMO_MODE: ${DEMO_MODE:-0}
+      SERVICE_CLIENT_ID: c3-data
     depends_on:
       c4-dashboard:
         condition: service_healthy
 
   c3-worker:
+    image: ${C3_IMAGE:-homeai-c3-worker}
     environment:
       HANDOFF_MODE: call
       DEMO_MODE: ${DEMO_MODE:-0}
+      SERVICE_CLIENT_ID: c3-worker
 
   caddy:
+    image: ${WEB_IMAGE:-homeai-caddy}
     ports: !override
       - "80:80"
       - "443:443"

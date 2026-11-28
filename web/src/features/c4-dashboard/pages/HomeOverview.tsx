@@ -1,6 +1,6 @@
 /** Home Overview (C4-13): KPIs + recent alerts for house_owner. */
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { fetchDashboardSummary, type DashboardRange } from "../../../api/c4";
@@ -17,7 +17,7 @@ import { houseOptionsFor } from "../houseOptions";
 const POLL_MS = 15_000;
 
 const selectCls =
-  "rounded-md border border-border-strong bg-surface px-2.5 py-1.5 text-sm text-ink";
+  "rounded-md border border-border-strong bg-surface px-2.5 py-1.5 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-accent focus:ring-offset-1";
 const linkCls =
   "rounded-md border border-border-strong bg-surface px-2.5 py-1.5 text-sm text-ink hover:bg-surface-2";
 
@@ -36,6 +36,8 @@ function BarRow({ label, value, max }: { label: string; value: number; max: numb
 
 export default function HomeOverview() {
   const { session } = useAuth();
+  // Keyboard focus target after a filter change re-renders the page (e.g. an auto-refresh).
+  const heading = useRef<HTMLHeadingElement>(null);
   const houses = useMemo(
     () => houseOptionsFor(session?.role ?? "", session?.houseIds ?? []),
     [session?.role, session?.houseIds],
@@ -65,11 +67,18 @@ export default function HomeOverview() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-ink">Home Overview</h1>
+          <h1 ref={heading} tabIndex={-1} className="text-2xl font-semibold tracking-tight text-ink focus:outline-none">
+            Home Overview
+          </h1>
           <p className="mt-1 text-sm text-muted">Welcome back, {session?.email}.</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <select className={selectCls} value={houseId} onChange={(e) => setHouseId(e.target.value)}>
+          <select
+            className={selectCls}
+            aria-label="House"
+            value={houseId}
+            onChange={(e) => setHouseId(e.target.value)}
+          >
             {houses.map((h) => (
               <option key={h.house_id} value={h.house_id}>
                 {h.name}
@@ -78,6 +87,7 @@ export default function HomeOverview() {
           </select>
           <select
             className={selectCls}
+            aria-label="Time range"
             value={range}
             onChange={(e) => setRange(e.target.value as DashboardRange)}
           >
@@ -162,7 +172,11 @@ export default function HomeOverview() {
           {(data?.recent_alerts ?? []).map((a) => (
             <li key={a.alert_id} className="flex items-center gap-3 px-4 py-3 text-sm">
               <SeverityBadge severity={a.severity as "critical" | "high" | "medium" | "low"} />
-              <Link to={`/alerts/${a.alert_id}`} className="font-medium text-ink hover:underline">
+              <Link
+                to={`/alerts/${a.alert_id}`}
+                className="font-medium text-ink hover:underline"
+                aria-label={`View ${a.alert_type_code} alert${a.house_name ? ` at ${a.house_name}` : ""}${a.room_name ? `, ${a.room_name}` : ""}`}
+              >
                 {a.alert_type_code}
               </Link>
               <span className="text-muted">{a.room_name ?? a.house_name}</span>
