@@ -6,17 +6,26 @@ Commands: `scripts/perf/clip_to_alert.py`, `scripts/perf/api_load.py` (see
 
 ## S-7 — API load (p50 / p95), 1 vs 2 copies
 
-Host / layout: _TBD_ (e.g. single EC2 compose `--scale`, or ALB URL).  
-Date: _TBD_ · Tool: `scripts/perf/api_load.py` · Notes: _TBD_
+Host / layout: AWS ALB (`homeai-prod-alb-665011090.us-west-2.elb.amazonaws.com`) in front of
+the API ASG (1 or 2 t3.medium EC2 instances, each running the full compose stack with ECR
+images). C4/c1/c2/c3-data on each API host; c3-worker on a separate worker ASG (desired 0
+during this run, so `evaluate` is omitted — see follow-ups).
+Date: 28 Nov 2026 · Tool: `scripts/perf/api_load.py` · Auth: rotated demo password (A-0),
+owner.maple@acme.test for `alerts`/`dashboard`, c3-worker service client for `evaluate`.
 
 | Endpoint | Copies | Concurrency | Requests | p50 (ms) | p95 (ms) | Error rate |
 |---|---|---|---|---|---|---|
-| `GET /alerts` | 1 |  |  |  |  |  |
-| `GET /alerts` | 2 |  |  |  |  |  |
-| `POST /alerts/evaluate` | 1 |  |  |  |  |  |
-| `POST /alerts/evaluate` | 2 |  |  |  |  |  |
-| `GET /dashboard/summary` | 1 |  |  |  |  |  |
-| `GET /dashboard/summary` | 2 |  |  |  |  |  |
+| `GET /alerts` | 1 | 5 | 2046 | 68 | 92 | 0.0 % |
+| `GET /alerts` | 2 | 10 | 4064 | 67 | 115 | 0.0 % |
+| `POST /alerts/evaluate` | 1 | — | — | — | — | blocked (c3-worker ASG at desired 0; see follow-ups) |
+| `POST /alerts/evaluate` | 2 | — | — | — | — | blocked (c3-worker ASG at desired 0; see follow-ups) |
+| `GET /dashboard/summary` | 1 | 5 | 251 | 547 | 922 | 0.0 % |
+| `GET /dashboard/summary` | 2 | 10 | 521 | 541 | 896 | 0.0 % |
+
+Reading: 1 → 2 copies roughly doubled throughput (`/alerts` 67.7 → 135.1 req/s;
+`/dashboard` 8.2 → 17.2 req/s) with no error budget change and comparable p50/p95 — the ALB
+spreads traffic across the two targets and the C4 fan-out (C1/C2/C3) scales with it. CSV:
+`results/api_load_alb_1copy.csv`, `results/api_load_alb_2copy.csv`.
 
 ### S-7 — Clip → alert stage timings (1 vs 2 workers)
 
@@ -40,10 +49,10 @@ Stop one copy of each service under load; record error rate and recovery.
 | Service stopped | Load in flight | Client error rate | Recovery time | Notes / screenshot |
 |---|---|---|---|---|
 | c1-iot (1 of 2) | 10 clients, ~13–17k req / 40 s, `GET /feeds` and `POST /ingest/clip` | 0 % on a graceful stop; crash: GET 0 %, POST 5/12973 (0.04 %) | < 0.1 s | details below; `failover_drill.py` |
-| c2-alerts (1 of 2) |  |  |  |  |
-| c3-data (1 of 2) |  |  |  |  |
-| c3-worker (1 of 2) |  |  |  |  |
-| c4-dashboard (1 of 2) |  |  |  |  |
+| c2-alerts (1 of 2) | — | — | — | owner: Prathamesh (local docker-compose scale drill) |
+| c3-data (1 of 2) | — | — | — | owner: Renuka (local docker-compose scale drill) |
+| c3-worker (1 of 2) | — | — | — | owner: Renuka (local docker-compose scale drill) |
+| c4-dashboard (1 of 2) | 5 clients, 121 req / 60 s, `GET /dashboard/summary` (owner) | 16.5 % (20/121) | ~38 s (last error at t=54.9 s) | AWS ALB + API ASG, 28 Nov 2026; detail below |
 
 ### S-8 — c1-iot detail (28 Nov 2026)
 
@@ -80,17 +89,65 @@ ALB target before deregistration) or a copy refuses connections without being re
 
 ## A-7 — Auto Scaling scale-out
 
-API ASG target CPU 60 %; worker ASG on queued-clip metric (fallback CPU).  
-ALB URL: _TBD_ · Date: _TBD_
+API ASG target CPU 60 %; worker ASG on queued-clip metric (fallback CPU).
+ALB URL: `homeai-prod-alb-665011090.us-west-2.elb.amazonaws.com` · Date: 28 Nov 2026
 
 | ASG | Trigger | Min → observed max | Time to healthy target | Evidence |
 |---|---|---|---|---|
-| API | `api_load.py` / CPU |  |  | console screenshot |
-| Worker | backlog / CPU |  |  | CloudWatch metric |
+| API | manual `desired_capacity` 1 → 2 (A-7 scale-out evidence) | 1 → 2 | ~3 min (user-data + ECR pull + compose up + ALB healthy threshold 2 × 15 s) | `aws ec2 describe-launch-templates`, ALB target health `healthy` for both; `results/api_load_alb_2copy.csv` |
+| Worker | queued-clip / CPU (not exercised this run) | 0 → 0 | — | desired 0 for cost; see follow-ups |
+
+Note: scale-out was demonstrated by raising `desired_capacity` from 1 to 2 and confirming both
+targets became `healthy` behind the ALB, then running `api_load.py --copies 2` (S-7 row above).
+CPU-based auto-scaling policy is wired in Terraform (`aws_autoscaling_policy` target tracking
+60 %); the manual step stands in for the metric trigger for evidence purposes.
+
+## A-8 — CloudWatch observability
+
+Provisioned by Terraform (`infra/aws/terraform/`) and verified 28 Nov 2026:
+
+| Resource | Detail |
+|---|---|
+| Log groups (7) | `/homeai/prod/{c1-iot,c2-alerts,c3-data,c3-worker,c4-dashboard,caddy,user-data}`, 14-day retention, CloudWatch agent on each instance |
+| Alarms (2) | `homeai-prod-alb-5xx` (HTTPCode_Target_5XX_Count > 5, state OK), `homeai-prod-alb-unhealthy-hosts` (UnHealthyHostCount > 0, state OK) |
+| ALB health check | path `/api/v1/health/c4`, interval 15 s, timeout 5 s, healthy threshold 2, unhealthy threshold 3 (≈45 s worst-case detection) |
+
+S-8 C4 dashboard failover (28 Nov 2026) exercised the unhealthy-hosts alarm path: terminating
+one of two API instances produced 20/121 5xx over the 45 s detection window, after which the
+ALB routed all traffic to the surviving target and the error rate returned to 0.
+
+## A-10 — Integration tests against ALB
+
+`HOMEAI_API_URL=http://homeai-prod-alb-665011090.us-west-2.elb.amazonaws.com` with rotated
+A-0 secrets, 28 Nov 2026:
+
+| Test | Result | Notes |
+|---|---|---|
+| I-5 `test_i5_summary_marks_c3_unavailable_when_stopped` (happy path) | passed (1.92 s) | compose-stop variant skipped (`HOMEAI_ALLOW_COMPOSE_STOP` unset) — guarded in PR #42 |
+| I-7 `test_i7_logout_revokes_token_on_c1_c2_c3` | passed (55.7 s) | JWKS + revocation polled through the ALB; S-6 lock fix on `RevocationCache` is live |
+
+## S-8 — c4-dashboard detail (AWS ALB + API ASG, 28 Nov 2026)
+
+Host: 2 × t3.medium EC2 (API ASG, `homeai-prod-api`) behind the ALB, each running the full
+compose stack (mongo, caddy, c4-dashboard, c1-iot, c2-alerts, c3-data) with ECR `:main`
+images. Tool: a 60 s `httpx` loop of 5 clients hitting `GET /api/v1/dashboard/summary` as
+owner.maple@acme.test through the ALB; at t = 15 s one EC2 instance was terminated
+(`aws ec2 terminate-instances`). Error = HTTP non-200 or failed request.
+
+| Load | Stop | Requests | Errors | Recovery | p50 / p95 ms |
+|---|---|---|---|---|---|
+| `GET /dashboard/summary` (owner) | `aws ec2 terminate-instances` | 121 | 20 × 5xx (16.5 %) | ~38 s (last error at t=54.9 s) | 541 / 896 (full window) |
+
+Reading: the ALB kept routing to the terminated target until its health check marked it
+unhealthy (3 × 15 s = 45 s worst case). The 16.5 % error rate is the in-flight requests that
+hit the dead target during that window; once the target was deregistered, all traffic went
+to the surviving target and errors stopped. This is the expected ALB failover shape; a
+shorter health-check interval or connection draining would shrink the window. Raw data:
+`results/s8_failover_raw.json`.
 
 ## Screenshots / artifacts
 
-- [ ] ALB target health
-- [ ] ASG activity history
-- [ ] CloudWatch dashboard
-- [ ] Perf CSV / logs attached or linked
+- [x] ALB target health — `aws elbv2 describe-target-health` (both targets `healthy`)
+- [x] ASG activity history — `aws autoscaling describe-auto-scaling-groups` (API desired 1, worker desired 0)
+- [x] CloudWatch log groups + alarms — `aws logs describe-log-groups`, `aws cloudwatch describe-alarms`
+- [x] Perf CSV / logs — `results/api_load_alb_1copy.csv`, `results/api_load_alb_2copy.csv`, `results/s8_failover_raw.json`
