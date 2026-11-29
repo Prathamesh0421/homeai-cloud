@@ -23,8 +23,9 @@ def build_deployment_status(db: Database, active_model: dict | None) -> dict[str
         "queued": events.count_documents({"status": "queued"}),
         "processing": events.count_documents({"status": "processing"}),
         "failed": events.count_documents({"status": "failed"}),
-        "analyzed_last_hour": events.count_documents(
-            {"status": "analyzed", "claimed_at": {"$gte": hour_ago}}
+        # A finished clip drops claimed_at, so the detection's time is what says "when".
+        "analyzed_last_hour": db["ai_detections"].count_documents(
+            {"detected_at": {"$gte": hour_ago}}
         ),
     }
 

@@ -53,18 +53,56 @@ spreads traffic across the two targets and the C4 fan-out (C1/C2/C3) scales with
 
 ### S-7 — Clip → alert stage timings (1 vs 2 workers)
 
-Tool: `scripts/perf/clip_to_alert.py` · Clips / rate: _TBD_
+Tool: `scripts/perf/clip_to_alert.py` · Clips / rate: 100 × `cough.wav` (raises no alert) at 2/s for
+the first two stages and the total (runs A and B); 10 × `glass_break.wav` (raises an alert) at 1/s for
+the two alert stages (runs E and F).
+
+Host / layout: one laptop (Mac16,12, arm64, Docker Desktop with 10 CPUs and 7.65 GiB), local Docker
+Compose with the scale override and Caddy, real YAMNet, 2 `c3-data` copies, 1 copy of each other
+service, `HANDOFF_MODE=call`, log notifier. 28 Nov 2026. Each run first sent 10 warm-up clips that are
+not counted. One run per row.
 
 | Stage | Workers | p50 (ms) | p95 (ms) | Notes |
 |---|---|---|---|---|
-| upload → queued | 1 |  |  |  |
-| upload → queued | 2 |  |  |  |
-| queued → analyzed | 1 |  |  |  |
-| queued → analyzed | 2 |  |  |  |
-| analyzed → decision | 1 |  |  |  |
-| analyzed → decision | 2 |  |  |  |
-| decision → email sent | 1 |  |  |  |
-| decision → email sent | 2 |  |  |  |
+| upload → queued | 1 | 27 | 83 | run A, n=100 |
+| upload → queued | 2 | 30 | 237 | run B, n=100 |
+| queued → analyzed | 1 | 1192 | 2002 | run A, n=100 |
+| queued → analyzed | 2 | 1075 | 2085 | run B, n=100 |
+| analyzed → decision | 1 | 19 | 511 | run E, n=10 (p95 = slowest) |
+| analyzed → decision | 2 | 34 | 99 | run F, n=10 (p95 = slowest) |
+| decision → email sent | 1 | 18 | 880 | run E, n=10; log notifier |
+| decision → email sent | 2 | 24 | 129 | run F, n=10; log notifier |
+| clip → handoff (total) | 1 | 1255 | 2187 | run A, n=100 |
+| clip → handoff (total) | 2 | 1193 | 2264 | run B, n=100 |
+
+Finding: at 1–2 clips/s one worker keeps up, the queue stays near zero and the D2 target (clip →
+handoff p95 < 5 s) is met; the benefit of a second worker is not visible on one laptop. The proof of
+worker scale-out has to come from an AWS run (A-7), which has not exercised the worker group yet.
+
+All clips of all 8 runs reached handoff (0 failed, 0 unfinished, 0 rate-limit responses). Queue samples
+at +20 / +40 / +60 s: run A 3 / 1 / 0 queued, run B 6 / 2 / 0 queued (not sampled in the other runs).
+Workers reported about 205 ms average per clip; the most one worker can handle was not measured.
+
+Other runs, 60 × `cough.wav` at 1/s (the D2 target's rate); clip → handoff p50 / p95 in ms:
+
+| Run | Workers | queued → analyzed p50 / p95 | clip → handoff p50 / p95 |
+|---|---|---|---|
+| C | 1 | 1066 / 2081 | 1216 / 2206 |
+| D | 2 | 1017 / 2996 | 1127 / 3868 |
+| C2 (repeat of C) | 1 | 1501 / 2670 | 1640 / 2874 |
+| D2 (repeat of D) | 2 | 1084 / 2084 | 1190 / 2183 |
+| E (alert run) | 1 | 967 / 2058 | 1272 / 2248 |
+| F (alert run) | 2 | 830 / 1928 | 1021 / 2194 |
+
+Run D, with 2 workers, had the worst p95 (3868 ms): a burst of five neighbouring slow clips, with
+slower uploads too. Its repeat D2 was faster than the 1-worker repeat C2, so the difference between 1
+and 2 workers here is within run-to-run variation. The cause of such bursts was not found (shorter ones
+also appear in runs A and B).
+
+How the stages are timed: upload → queued uses the script's clock; queued → analyzed and clip → handoff
+compare it with the server's `detected_at` and the worker's `handoff ok` log time (measured clock
+offset within 0.03 s); the two alert stages use C2's timestamps. "Email sent" is a write by the log
+notifier, not a delivered email. Raw logs and CSVs are kept by the C3 owner, outside the repo.
 
 ## S-8 — Failover drill
 
@@ -75,7 +113,7 @@ Stop one copy of each service under load; record error rate and recovery.
 | c1-iot (1 of 2) | 10 clients, ~13–17k req / 40 s, `GET /feeds` and `POST /ingest/clip` | 0 % on a graceful stop; crash: GET 0 %, POST 5/12973 (0.04 %) | < 0.1 s | details below; `failover_drill.py` |
 | c2-alerts (1 of 2) | 10 clients, ~14–15k req / 40 s, `GET /alerts` and `POST /alerts/evaluate` | 0 % (stop and crash, GET and POST) | 0 s | local scale drill, 29 Nov 2026; details below |
 | c3-data (1 of 2) | 10 clients, `GET /models` (cloud staff): 12581 req / 40 s (graceful stop), 15258 req / 40 s (crash) | 0 % on a graceful stop (0/12581) and on a crash (0/15258) | 0.0 s | 28 Nov, local Docker Compose, 2 `c3-data` copies; `failover_drill.py --service c3-data [--kill]`, stop at t = 10 s |
-| c3-worker (1 of 2) | — | — | — | owner: Renuka (local docker-compose scale drill) |
+| c3-worker (1 of 2) | 100 clips at 2/s (`cough.wav`) | 0 clips lost or failed (0/100) on a graceful stop and on a crash | stop: no clip delayed or retried; crash: the one clip held by the killed worker took 123 s (others ≤ 2.4 s) | 28 Nov, local Docker Compose; `clip_to_alert.py --stop-container … [--kill]`; details below |
 | c4-dashboard (1 of 2) | 5 clients, 121 req / 60 s, `GET /dashboard/summary` (owner) | 16.5 % (20/121) | ~38 s (last error at t=54.9 s) | AWS ALB + API ASG, 28 Nov 2026; detail below |
 
 ### S-8 — c1-iot detail (28 Nov 2026)
@@ -134,6 +172,24 @@ retries a 502/503/504 itself (2/4/8 s) and its integrity job re-sends a hand-off
 a retried evaluate answers `duplicate` instead of raising a second alert. Shared state held across copies: the alert-view rate limit counts in Postgres
 (S-5), migrations take an advisory lock (S-3), and the retry/sync jobs run on one copy at a time
 (advisory locks).
+
+### S-8 — c3-worker detail (28 Nov 2026)
+
+Host and layout as the clip → alert runs above, with 2 workers. A worker has no web endpoint, so the
+drill uses `clip_to_alert.py --clips 100 --rate 2 --warmup 10 --timeout 240 --stop-container <worker 2>
+--stop-at 20` (plus `--kill` for the crash): from 20 s into the uploads, the worker is stopped the first
+time the deployment panel shows 2 clips in `processing`. One run each.
+
+| Stop | At | Sent / finished / failed | Held by that worker afterwards | Retried clips | Longest clip → handoff | p95, all clips |
+|---|---|---|---|---|---|---|
+| `docker stop -t 10` | +21.3 s | 100 / 100 / 0 | 0 | 0 | 3002 ms | 2644 ms |
+| `docker kill` | +22.3 s | 100 / 100 / 0 | 1 | 1 (2 attempts, finished by the other worker) | 122 952 ms (other 99: 2352 ms) | 2210 ms |
+
+Reading: on a graceful stop the command returned after 4.5 s with a clean exit and the worker left no
+clip claimed. A killed worker's clip stays `processing` until the 120 s visibility timeout passes, then
+another worker claims it again (at most 3 attempts), so it is delayed, not lost. No 429 responses and no
+tracebacks; both `c3-data` copies stayed healthy. After each drill the stopped worker was started again
+and the I-8 test passed with both workers taking clips.
 
 ## A-7 — Auto Scaling scale-out
 

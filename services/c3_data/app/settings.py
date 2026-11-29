@@ -50,6 +50,12 @@ class Settings(BaseServiceSettings):
     # (C3-14). 04:00 UTC by default; set C3_BACKUP_JOB_HOUR to change.
     backup_job_hour: int = 4
 
+    # Queued-clip backlog metric for the worker Auto Scaling group (S-7). Off by default, so
+    # nothing contacts CloudWatch on a laptop or in CI. Interval in seconds.
+    backlog_metric_enabled: bool = False
+    backlog_metric_interval: int = Field(default=60, ge=1)
+    backlog_metric_namespace: str = "HomeAI/C3"
+
 
 @lru_cache
 def get_settings() -> Settings:
