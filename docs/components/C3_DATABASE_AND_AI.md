@@ -173,9 +173,35 @@ Metrics: `accuracy`, per-label `precision`, `recall`, `f1`, `support`, `confusio
   the band is suppressed (`insufficient_data`). Run on demand with `make baseline-run` (C3-11 §4a).
 - `anomaly_score = mean_h min(1, |count_h − mean_h| / (3·std_h + 1))` computed by the baseline job; bands:
   `< 0.30` normal, `0.30–0.60` unusual, `≥ 0.60` anomalous.
-- **Scheduler (C3-12):** one APScheduler in the worker process drives both the baseline job (02:00 UTC) and the
-  nightly integrity check (03:00 UTC). Hours are UTC and configurable (`C3_BASELINE_JOB_HOUR`,
-  `C3_INTEGRITY_JOB_HOUR`); set `C3_SCHEDULER_ENABLED=false` on extra workers when scaling so jobs fire once.
+- **Scheduler (C3-12, S-4):** each worker process runs an APScheduler with the baseline job (02:00 UTC), the
+  nightly integrity check (03:00 UTC) and the backup (04:00 UTC, §4.9). Hours are UTC and configurable
+  (`C3_BASELINE_JOB_HOUR`, `C3_INTEGRITY_JOB_HOUR`, `C3_BACKUP_JOB_HOUR`). Several workers can all keep it on:
+  each run takes a Postgres transaction advisory lock for that job (`app/jobs/lock.py`), so a copy that finds
+  it held skips the run, and the integrity check also skips if an all-tenant report started in the last 10
+  minutes. `C3_SCHEDULER_ENABLED=false` still turns the scheduler off, but scaling does not need it.
+
+### 4.5a Queued-clip backlog metric (S-7)
+Each C3 **API** copy sends the worker backlog to CloudWatch, for the worker Auto Scaling group (`08` A-7).
+It runs in the API because the worker group can be at zero machines.
+
+| Metric (namespace `HomeAI/C3`, unit Count, **no dimensions**) | Value |
+|---|---|
+| `QueuedClips` | `media_events` with status `queued` |
+| `ActiveWorkers` | `worker_heartbeats` newer than 3 heartbeat intervals (30 s by default) |
+| `BacklogPerWorker` | `QueuedClips / max(1, ActiveWorkers)`, so a backlog shows with no worker running |
+
+- **Use the Average statistic, never Sum.** Every API copy publishes (no lock or leader), and copies sharing a
+  database send the same values.
+- A scaling rule must name the same namespace and metric with no dimensions.
+- Settings: `C3_BACKLOG_METRIC_ENABLED` (default `false`), `C3_BACKLOG_METRIC_INTERVAL` (seconds, default `60`),
+  `C3_BACKLOG_METRIC_NAMESPACE` (default `HomeAI/C3`). The first publish is one interval after start. Region and
+  endpoint come from `AWS_REGION` / `AWS_ENDPOINT_URL`. "Active" uses `C3_WORKER_HEARTBEAT_INTERVAL`, so set
+  any change to it on the API too.
+- A failed publish logs one warning and is retried at the next interval; the API stays healthy. LocalStack here
+  has no CloudWatch, so enabling it locally only produces those warnings.
+- AWS: needs `cloudwatch:PutMetricData` on the instance role (`infra/aws/terraform/iam.tf` grants it on `*`).
+- **Until A-2 (Atlas):** each AWS API instance may run its own Mongo, so it would count only its own queue
+  (inferred from the user-data templates, not tested). The metric is meaningful on AWS only once Mongo is shared.
 
 ### 4.6 Records scope
 | Entity | Source (read-only) | house_owner | iot_staff | cloud_staff |

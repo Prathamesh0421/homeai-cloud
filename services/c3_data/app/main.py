@@ -25,11 +25,23 @@ from app.api import (
 )
 from app.db.mongo_indexes import ensure_indexes
 from app.ml.model_cache import ModelCache
+from app.services.backlog_metric import BacklogPublisher
 from app.services.model_registry import bundled_class_names
 from app.services.rate_limit import PostgresRateLimiter
 from app.settings import SERVICE_NAME, Settings, get_settings
 
 RECORDS_RATE_LIMIT_PER_MIN = 60
+
+
+class _CurrentMongo:
+    """Looks the database up on each use, as requests and health checks do, so a long-lived
+    thread never holds a client that has been closed, and building it opens no connection."""
+
+    def __init__(self, url: str) -> None:
+        self._url = url
+
+    def __getitem__(self, name: str):
+        return mongo.get_mongo_db(self._url)[name]
 
 
 def default_checks(settings: Settings) -> dict[str, HealthCheck]:
@@ -59,7 +71,17 @@ def create_app(
             with contextlib.suppress(Exception):
                 ensure_indexes(mongo.get_mongo_db(settings.mongo_url))
         configure_jwks(settings.jwks_url)
+        publisher = None
+        if settings.backlog_metric_enabled and settings.mongo_url:
+            publisher = BacklogPublisher(
+                settings,
+                _CurrentMongo(settings.mongo_url),
+                client_factory=app.state.cloudwatch_client_factory,
+            )
+            publisher.start()
         yield
+        if publisher is not None:
+            publisher.stop()
         db.dispose_db()
         mongo.close_mongo()
 
@@ -73,6 +95,8 @@ def create_app(
         lifespan=lifespan,
     )
     app.state.settings = settings
+    # None = the real CloudWatch client; tests set a fake before the app starts.
+    app.state.cloudwatch_client_factory = None
     # Process-level YAMNet + label-map cache; the TF model loads lazily on first use.
     app.state.model_cache = ModelCache(settings.model_dir)
     # YAMNet class names for the label-map editor / validation; read from the bundled CSV
