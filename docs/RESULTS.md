@@ -50,7 +50,7 @@ Stop one copy of each service under load; record error rate and recovery.
 |---|---|---|---|---|
 | c1-iot (1 of 2) | 10 clients, ~13–17k req / 40 s, `GET /feeds` and `POST /ingest/clip` | 0 % on a graceful stop; crash: GET 0 %, POST 5/12973 (0.04 %) | < 0.1 s | details below; `failover_drill.py` |
 | c2-alerts (1 of 2) | — | — | — | owner: Prathamesh (local docker-compose scale drill) |
-| c3-data (1 of 2) | — | — | — | owner: Renuka (local docker-compose scale drill) |
+| c3-data (1 of 2) | 10 clients, `GET /models` (cloud staff): 12581 req / 40 s (graceful stop), 15258 req / 40 s (crash) | 0 % on a graceful stop (0/12581) and on a crash (0/15258) | 0.0 s | 28 Nov, local Docker Compose, 2 `c3-data` copies; `failover_drill.py --service c3-data [--kill]`, stop at t = 10 s |
 | c3-worker (1 of 2) | — | — | — | owner: Renuka (local docker-compose scale drill) |
 | c4-dashboard (1 of 2) | 5 clients, 121 req / 60 s, `GET /dashboard/summary` (owner) | 16.5 % (20/121) | ~38 s (last error at t=54.9 s) | AWS ALB + API ASG, 28 Nov 2026; detail below |
 
