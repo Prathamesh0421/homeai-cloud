@@ -64,7 +64,12 @@ export function stubFetch(routes: Record<string, Reply>) {
   return { calls, fetchMock };
 }
 
-export function renderPage(path: string, page: ReactElement, route: string) {
+export function renderPage(
+  path: string | { pathname: string; state: unknown },
+  page: ReactElement,
+  route: string,
+  detail: ReactElement = <div data-testid="model-detail-route" />,
+) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const view = render(
     <QueryClientProvider client={client}>
@@ -73,7 +78,7 @@ export function renderPage(path: string, page: ReactElement, route: string) {
           <MemoryRouter initialEntries={[path]}>
             <Routes>
               <Route path={route} element={page} />
-              <Route path="/ops/models/:modelId" element={<div data-testid="model-detail-route" />} />
+              <Route path="/ops/models/:modelId" element={detail} />
             </Routes>
           </MemoryRouter>
         </AuthProvider>

@@ -1,6 +1,6 @@
 /** Integrity (/ops/integrity): run a check (poll to done), browse reports + findings. */
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   type IntegrityFinding,
@@ -14,6 +14,7 @@ import { ApiError } from "../../api/http";
 import { Button, EmptyState, ErrorState, useToasts } from "../../shared";
 import { labelText, relativeTime } from "./format";
 import { ShieldCheck } from "lucide-react";
+import { useFocusRequest } from "./a11y";
 
 const POLL_MS = 5_000;
 
@@ -46,6 +47,16 @@ export default function IntegrityPage() {
     refetchInterval: (q) => (q.state.data?.status === "running" ? POLL_MS : false),
   });
 
+  const requestFocus = useFocusRequest();
+  const runRef = useRef<HTMLSpanElement>(null);
+  const firstRef = useRef<HTMLSpanElement>(null); // the empty state's button
+  // Always mounted, so a screen reader hears the text change.
+  const announcement = !report.data
+    ? ""
+    : report.data.status === "running"
+      ? "Integrity check in progress."
+      : `Integrity check finished. ${report.data.findings.length} finding(s).`;
+
   const run = useMutation({
     mutationFn: () => runIntegrityCheck(),
     onSuccess: (r) => {
@@ -62,15 +73,21 @@ export default function IntegrityPage() {
             : "Could not start the check.";
       toasts.push({ tone: "error", message: msg });
     },
+    // Back to the header button: it was disabled, and "Run first check" disappears.
+    onSettled: () =>
+      requestFocus(() => runRef.current?.querySelector("button"), { from: () => firstRef.current }),
   });
 
   return (
     <div className="space-y-5">
+      <p role="status" className="sr-only">{announcement}</p>
       <div className="flex items-baseline justify-between">
         <h1 className="text-2xl font-semibold tracking-tight text-ink">Integrity</h1>
-        <Button onClick={() => run.mutate()} disabled={run.isPending}>
-          {run.isPending ? "Starting…" : "Run check"}
-        </Button>
+        <span ref={runRef}>
+          <Button onClick={() => run.mutate()} disabled={run.isPending}>
+            {run.isPending ? "Starting…" : "Run check"}
+          </Button>
+        </span>
       </div>
 
       {report.data && <ReportPanel report={report.data} isPolling={report.data.status === "running"} />}
@@ -94,9 +111,11 @@ export default function IntegrityPage() {
             description="Run a check to scan for data faults across tenants."
             icon={<ShieldCheck className="h-8 w-8" />}
             action={
-              <Button onClick={() => run.mutate()} disabled={run.isPending}>
-                {run.isPending ? "Starting…" : "Run first check"}
-              </Button>
+              <span ref={firstRef}>
+                <Button onClick={() => run.mutate()} disabled={run.isPending}>
+                  {run.isPending ? "Starting…" : "Run first check"}
+                </Button>
+              </span>
             }
           />
         ) : (
@@ -105,6 +124,7 @@ export default function IntegrityPage() {
               <li key={r.report_id}>
                 <button
                   type="button"
+                  aria-current={activeReportId === r.report_id ? "true" : undefined}
                   className={`flex w-full items-center justify-between px-4 py-3 text-left text-sm hover:bg-surface-2 ${activeReportId === r.report_id ? "bg-surface-2" : ""}`}
                   onClick={() => setActiveReportId(r.report_id)}
                 >
@@ -168,6 +188,8 @@ function ReportPanel({ report, isPolling }: { report: IntegrityReport; isPolling
 function FindingRow({ finding }: { finding: IntegrityFinding }) {
   const qc = useQueryClient();
   const toasts = useToasts();
+  const requestFocus = useFocusRequest();
+  const requeueRef = useRef<HTMLSpanElement>(null);
   // Requeue is offered for faults whose entity is a failed clip (media_id). The integrity scan
   // flags stuck_processing / analyzed_no_detection on media_events; a requeue applies to a
   // failed clip only (409 not_failed otherwise), so offer it and surface the server's answer.
@@ -190,6 +212,7 @@ function FindingRow({ finding }: { finding: IntegrityFinding }) {
             : "Could not requeue.";
       toasts.push({ tone: "error", message: msg });
     },
+    onSettled: () => requestFocus(() => requeueRef.current?.querySelector("button")),
   });
 
   return (
@@ -200,9 +223,12 @@ function FindingRow({ finding }: { finding: IntegrityFinding }) {
         <code className="text-xs text-muted">{finding.entity_id}</code>
       </span>
       {requeuable && (
-        <Button variant="secondary" onClick={() => requeue.mutate()} disabled={requeue.isPending}>
-          {requeue.isPending ? "Requeuing…" : "Requeue"}
-        </Button>
+        <span ref={requeueRef}>
+          <Button variant="secondary" onClick={() => requeue.mutate()} disabled={requeue.isPending}>
+            {requeue.isPending ? "Requeuing…" : "Requeue"}
+            <span className="sr-only"> {finding.entity_id}</span>
+          </Button>
+        </span>
       )}
     </li>
   );

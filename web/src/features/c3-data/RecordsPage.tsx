@@ -5,7 +5,7 @@
  * copy button.
  */
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Check, Copy, X } from "lucide-react";
@@ -22,6 +22,7 @@ import { listHouses, c1Keys } from "../../api/c1";
 import { ApiError } from "../../api/http";
 import { useAuth } from "../../auth/AuthProvider";
 import { DataTable, EmptyState, ErrorState, FilterSelect, Pagination, type Column } from "../../shared";
+import { useDialogFocus } from "./a11y";
 
 const PAGE_SIZE = 25;
 /** Radix Select forbids value=""; use a sentinel for "all". */
@@ -82,6 +83,14 @@ export default function RecordsPage() {
   const entity = (params.get("entity") as RecordEntity | null) ?? "detections";
   const filters = useMemo(() => filtersFrom(params), [params]);
   const [drawerRow, setDrawerRow] = useState<Record_ | null>(null);
+  const [announcement, setAnnouncement] = useState("");
+  const filterRef = useRef<HTMLInputElement>(null);
+
+  function announce(message: string) {
+    setAnnouncement(message);
+    // Cleared so that the same message is announced again next time.
+    setTimeout(() => setAnnouncement(""), 1200);
+  }
 
   const isCloud = session?.role === "cloud_staff";
   const tenantId = params.get("tenant") ?? "";
@@ -130,11 +139,31 @@ export default function RecordsPage() {
   }
 
   const cols = PREVIEW_COLUMNS[entity];
-  const columns: Column<Record_>[] = cols.map((key) => ({
-    key,
-    header: humanize(key),
-    render: (row) => <Cell value={row[key]} />,
-  }));
+  const columns: Column<Record_>[] = [
+    ...cols.map((key) => ({
+      key,
+      header: humanize(key),
+      render: (row: Record_) => <Cell value={row[key]} onAnnounce={announce} />,
+    })),
+    {
+      // A row can be clicked with the mouse; this button is the keyboard way to the same detail.
+      key: "__open",
+      header: <span className="sr-only">Details</span>,
+      render: (row) => (
+        <button
+          type="button"
+          className="rounded-md border border-border-strong px-2 py-1 text-xs text-muted hover:bg-surface-2 hover:text-ink"
+          aria-label={`View record ${String(row.id ?? row[cols[0]])}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            setDrawerRow(row);
+          }}
+        >
+          View
+        </button>
+      ),
+    },
+  ];
 
   const scopeNote = isCloud
     ? "Cloud staff: all tenants (narrow with a tenant filter)."
@@ -151,6 +180,7 @@ export default function RecordsPage() {
             key={e}
             type="button"
             onClick={() => setParam("entity", e)}
+            aria-pressed={e === entity}
             className={`rounded-md border px-2.5 py-1.5 text-xs font-medium ${
               e === entity ? "border-accent bg-accent-soft text-accent" : "border-border-strong text-muted hover:bg-surface-2"
             }`}
@@ -180,11 +210,14 @@ export default function RecordsPage() {
           placeholder="All houses"
           className="w-[12rem]"
         />
-        <FilterInput label="Filter" value={params.get("filter") ?? ""} onChange={(v) => setParam("filter", v)} placeholder="field:value" />
+        <FilterInput inputRef={filterRef} label="Filter" value={params.get("filter") ?? ""} onChange={(v) => setParam("filter", v)} placeholder="field:value" />
         {(tenantId || houseId || params.get("filter")) && (
           <button
             type="button"
-            onClick={() => setParams(new URLSearchParams(entity === "detections" ? {} : { entity }), { replace: true })}
+            onClick={() => {
+              setParams(new URLSearchParams(entity === "detections" ? {} : { entity }), { replace: true });
+              filterRef.current?.focus(); // this button disappears
+            }}
             className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-xs text-muted hover:bg-surface-2 hover:text-ink"
           >
             <X className="h-3.5 w-3.5" /> Clear
@@ -193,6 +226,7 @@ export default function RecordsPage() {
       </div>
 
       <p className="text-xs text-muted">{scopeNote}</p>
+      <p role="status" className="sr-only">{announcement}</p>
 
       {q.isPending ? (
         <div className="py-8 text-center text-sm text-muted">Loading records…</div>
@@ -221,7 +255,7 @@ export default function RecordsPage() {
   );
 }
 
-function Cell({ value }: { value: unknown }) {
+function Cell({ value, onAnnounce }: { value: unknown; onAnnounce: (message: string) => void }) {
   const [copied, setCopied] = useState(false);
   const text = formatCell(value);
   const isUuid = typeof value === "string" && UUID_RE.test(value);
@@ -234,9 +268,11 @@ function Cell({ value }: { value: unknown }) {
     try {
       await navigator.clipboard.writeText(String(value));
       setCopied(true);
+      onAnnounce(`Copied ID ${String(value)}`);
       setTimeout(() => setCopied(false), 1200);
     } catch {
-      // clipboard unavailable (e.g. insecure context) — ignore
+      // clipboard unavailable (e.g. insecure context)
+      onAnnounce("Could not copy the ID");
     }
   }
 
@@ -252,8 +288,7 @@ function Cell({ value }: { value: unknown }) {
           void copy();
         }}
         className="text-muted hover:text-ink"
-        aria-label="Copy ID"
-        tabIndex={-1}
+        aria-label={`Copy ID ${text}`}
       >
         {copied ? <Check className="h-3 w-3 text-success" /> : <Copy className="h-3 w-3" />}
       </button>
@@ -269,11 +304,13 @@ function formatCell(v: unknown): string {
 }
 
 function FilterInput({
+  inputRef,
   label,
   value,
   onChange,
   placeholder,
 }: {
+  inputRef: React.Ref<HTMLInputElement>;
   label: string;
   value: string;
   onChange: (v: string) => void;
@@ -283,6 +320,7 @@ function FilterInput({
     <label className="inline-flex items-center gap-1.5 rounded-md border border-border-strong bg-surface px-2.5 py-1.5 text-xs text-ink">
       <span className="text-muted">{label}</span>
       <input
+        ref={inputRef}
         className="w-44 border-0 bg-transparent p-0 text-xs text-ink focus:outline-none"
         placeholder={placeholder}
         value={value}
@@ -293,12 +331,13 @@ function FilterInput({
 }
 
 function RecordDrawer({ row, onClose }: { row: Record_; onClose: () => void }) {
+  const { panelRef, initialRef } = useDialogFocus<HTMLDivElement, HTMLButtonElement>(onClose);
   return (
-    <div className="fixed inset-0 z-40 flex justify-end bg-black/30" onClick={onClose} role="dialog" aria-label="Record detail">
-      <div className="h-full w-full max-w-md overflow-auto bg-surface p-5 shadow-lg" onClick={(e) => e.stopPropagation()}>
+    <div className="fixed inset-0 z-40 flex justify-end bg-black/30" onClick={onClose} role="dialog" aria-modal="true" aria-label="Record detail">
+      <div ref={panelRef} className="h-full w-full max-w-md overflow-auto bg-surface p-5 shadow-lg" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between">
           <h2 className="text-lg font-semibold text-ink">Record</h2>
-          <button type="button" onClick={onClose} aria-label="Close" className="text-muted hover:text-ink">
+          <button ref={initialRef} type="button" onClick={onClose} aria-label="Close" className="text-muted hover:text-ink">
             ✕
           </button>
         </div>

@@ -1,6 +1,6 @@
 /** Model Management (/ops/models): registered versions, deployment status, create a version. */
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -21,6 +21,7 @@ import {
   type Column,
 } from "../../shared";
 import { labelText, percent, relativeTime, workerIsStale } from "./format";
+import { useDialogFocus } from "./a11y";
 
 const DEPLOY_POLL_MS = 10_000;
 
@@ -149,7 +150,8 @@ export default function ModelsPage() {
             toasts.push({ tone: "success", message: `Registered ${detail.name} ${detail.version}` });
             qc.invalidateQueries({ queryKey: c3Keys.models() });
             setShowCreate(false);
-            navigate(`/ops/models/${detail.model_id}`);
+            // The detail page focuses its heading: the button that opened the dialog is gone.
+            navigate(`/ops/models/${detail.model_id}`, { state: { focusHeading: true } });
           }}
         />
       )}
@@ -170,19 +172,42 @@ function CreateVersionDialog({
     mutationFn: () => createModel({ version: version.trim(), notes: notes.trim() || undefined }),
     onSuccess: onCreated,
   });
+  const { panelRef, initialRef } = useDialogFocus<HTMLFormElement, HTMLInputElement>(onClose);
+  const canCreate = Boolean(version.trim()) && !mutation.isPending;
+  // 409 (taken) and 422 (malformed) are about the version that was typed.
+  const versionRejected =
+    mutation.error instanceof ApiError && (mutation.error.status === 409 || mutation.error.status === 422);
+
+  useEffect(() => {
+    if (mutation.isError) initialRef.current?.focus();
+  }, [mutation.isError, initialRef]);
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/30 p-4" role="dialog" aria-label="New model version">
-      <div className="w-full max-w-md rounded-xl border border-border bg-surface p-5 shadow-lg">
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/30 p-4" role="dialog" aria-modal="true" aria-label="New model version">
+      <form
+        ref={panelRef}
+        noValidate
+        className="w-full max-w-md rounded-xl border border-border bg-surface p-5 shadow-lg"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (canCreate) mutation.mutate();
+        }}
+      >
         <h2 className="text-lg font-semibold text-ink">New model version</h2>
         <p className="mt-1 text-xs text-muted">Registers a new version from the bundled base model.</p>
         <label className="mt-4 block text-sm">
           <span className="text-muted">Version</span>
           <input
+            ref={initialRef}
             className="mt-1 w-full rounded-md border border-border-strong bg-surface px-3 py-2 text-ink"
             placeholder="e.g. 1.1.0"
             value={version}
-            onChange={(e) => setVersion(e.target.value)}
+            aria-invalid={versionRejected || undefined}
+            aria-describedby={mutation.isError ? "create-version-error" : undefined}
+            onChange={(e) => {
+              setVersion(e.target.value);
+              if (mutation.isError) mutation.reset();
+            }}
           />
         </label>
         <label className="mt-3 block text-sm">
@@ -194,7 +219,7 @@ function CreateVersionDialog({
           />
         </label>
         {mutation.isError && (
-          <p className="mt-2 text-sm text-danger">
+          <p id="create-version-error" role="alert" className="mt-2 text-sm text-danger">
             {mutation.error instanceof ApiError ? mutation.error.message : "Could not create the version."}
           </p>
         )}
@@ -202,11 +227,11 @@ function CreateVersionDialog({
           <Button variant="ghost" onClick={onClose}>
             Cancel
           </Button>
-          <Button onClick={() => mutation.mutate()} disabled={!version.trim() || mutation.isPending}>
+          <Button type="submit" disabled={!canCreate}>
             {mutation.isPending ? "Creating…" : "Create"}
           </Button>
         </div>
-      </div>
+      </form>
     </div>
   );
 }

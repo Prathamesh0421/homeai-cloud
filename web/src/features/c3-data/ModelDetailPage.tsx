@@ -1,8 +1,8 @@
 /** Model Detail (/ops/models/:modelId): label-map editor, metrics, evaluation, and activation. */
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useParams } from "react-router-dom";
+import { useLocation, useParams } from "react-router-dom";
 import {
   type EvaluationMetrics,
   type LabelMap,
@@ -20,6 +20,7 @@ import {
 import { ApiError } from "../../api/http";
 import { Button, ConfirmDialog, EmptyState, ErrorState, KpiTile, useToasts } from "../../shared";
 import { labelText, percent, relativeTime } from "./format";
+import { useFocusRequest } from "./a11y";
 
 const RULES: LabelMapEntry["rule"][] = ["max", "mean", "consec2"];
 const REEVALUATE_HINT = "Label map saved. Re-evaluate this model so its metrics reflect the changes.";
@@ -84,6 +85,16 @@ export default function ModelDetailPage() {
   const [editorError, setEditorError] = useState<string[]>([]);
   const [confirmSave, setConfirmSave] = useState(false);
   const [confirmActivate, setConfirmActivate] = useState(false);
+  // Labels the last save attempt found without a source class.
+  const [emptyEntries, setEmptyEntries] = useState<string[]>([]);
+  const requestFocus = useFocusRequest();
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const labelMapHeadingRef = useRef<HTMLHeadingElement>(null);
+  const errorRef = useRef<HTMLDivElement>(null);
+  const evaluateRef = useRef<HTMLSpanElement>(null);
+  const activateRef = useRef<HTMLSpanElement>(null);
+  const location = useLocation();
+  const focusHeadingOnLoad = Boolean((location.state as { focusHeading?: boolean } | null)?.focusHeading);
 
   const model = useQuery({
     queryKey: c3Keys.model(modelId),
@@ -105,6 +116,11 @@ export default function ModelDetailPage() {
     setSavedDraft(JSON.stringify(next));
     setEditorError([]);
   }, [model.data]);
+
+  const loadedId = model.data?.model_id;
+  useEffect(() => {
+    if (focusHeadingOnLoad && loadedId) requestFocus(() => headingRef.current);
+  }, [focusHeadingOnLoad, loadedId, requestFocus]);
 
   const dirty = Boolean(draft && JSON.stringify(draft) !== savedDraft);
   useEffect(() => {
@@ -129,6 +145,7 @@ export default function ModelDetailPage() {
     },
     onError: (error) =>
       toasts.push({ tone: "error", message: error instanceof ApiError ? error.message : "Evaluation failed." }),
+    onSettled: () => requestFocus(() => evaluateRef.current?.querySelector("button")),
   });
 
   const save = useMutation({
@@ -142,6 +159,7 @@ export default function ModelDetailPage() {
       await model.refetch();
       await queryClient.invalidateQueries({ queryKey: c3Keys.models() });
       toasts.push({ tone: "success", message: REEVALUATE_HINT });
+      requestFocus(() => labelMapHeadingRef.current);
     },
     onError: (error) => {
       setConfirmSave(false);
@@ -155,6 +173,7 @@ export default function ModelDetailPage() {
             : [error instanceof Error ? error.message : "Could not save the label map."];
       setEditorError(messages);
       toasts.push({ tone: "error", message: messages[0] });
+      requestFocus(() => errorRef.current, { always: true });
     },
   });
 
@@ -168,10 +187,13 @@ export default function ModelDetailPage() {
         queryClient.invalidateQueries({ queryKey: c3Keys.deployment() }),
       ]);
       toasts.push({ tone: "success", message: "Model activated" });
+      // The Activate button is now disabled.
+      requestFocus(() => headingRef.current);
     },
     onError: (error) => {
       setConfirmActivate(false);
       toasts.push({ tone: "error", message: error instanceof ApiError ? error.message : "Activation failed." });
+      requestFocus(() => activateRef.current?.querySelector("button"));
     },
   });
 
@@ -200,8 +222,11 @@ export default function ModelDetailPage() {
 
   function requestSave() {
     const emptyLabels = draft?.entries.filter((entry) => entry.source_classes.length === 0).map((entry) => labelText(entry.home_label)) ?? [];
+    const empty = draft?.entries.filter((entry) => entry.source_classes.length === 0).map((entry) => entry.home_label) ?? [];
+    setEmptyEntries(empty);
     if (emptyLabels.length > 0) {
       setEditorError([`Choose at least one source class for: ${emptyLabels.join(", ")}.`]);
+      requestFocus(() => document.getElementById(`class-search-${empty[0]}`), { always: true });
       return;
     }
     if (current.status === "evaluated" || current.status === "retired") setConfirmSave(true);
@@ -212,7 +237,7 @@ export default function ModelDetailPage() {
     <div className="space-y-6">
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-ink">
+          <h1 ref={headingRef} tabIndex={-1} className="text-2xl font-semibold tracking-tight text-ink">
             {current.name} {current.version}
           </h1>
           <p className="text-xs text-muted">
@@ -221,12 +246,16 @@ export default function ModelDetailPage() {
           </p>
         </div>
         <div className="flex gap-2">
-          <Button variant="secondary" onClick={() => evaluate.mutate()} disabled={evaluate.isPending}>
-            {evaluate.isPending ? "Evaluating…" : "Evaluate"}
-          </Button>
-          <Button onClick={() => setConfirmActivate(true)} disabled={isActive || activate.isPending}>
-            {isActive ? "Active" : current.status === "retired" ? "Roll back to this version" : "Activate"}
-          </Button>
+          <span ref={evaluateRef}>
+            <Button variant="secondary" onClick={() => evaluate.mutate()} disabled={evaluate.isPending}>
+              {evaluate.isPending ? "Evaluating…" : "Evaluate"}
+            </Button>
+          </span>
+          <span ref={activateRef}>
+            <Button onClick={() => setConfirmActivate(true)} disabled={isActive || activate.isPending}>
+              {isActive ? "Active" : current.status === "retired" ? "Roll back to this version" : "Activate"}
+            </Button>
+          </span>
         </div>
       </header>
 
@@ -240,7 +269,7 @@ export default function ModelDetailPage() {
       <section aria-labelledby="label-map-heading" className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 id="label-map-heading" className="text-sm font-semibold text-ink">Label map</h2>
+            <h2 id="label-map-heading" ref={labelMapHeadingRef} tabIndex={-1} className="text-sm font-semibold text-ink">Label map</h2>
             <p className="text-xs text-muted">
               {isActive ? "The active model's label map is read-only; create a new version to change it." : "Map model classes to each home alert label."}
             </p>
@@ -255,6 +284,8 @@ export default function ModelDetailPage() {
                   setDraft(reset);
                   setSavedDraft(JSON.stringify(reset));
                   setEditorError([]);
+                  setEmptyEntries([]);
+                  requestFocus(() => labelMapHeadingRef.current); // Reset becomes disabled
                 }}
               >
                 Reset
@@ -267,7 +298,7 @@ export default function ModelDetailPage() {
         </div>
 
         {editorError.length > 0 && (
-          <div role="alert" className="rounded-lg border border-danger/30 bg-danger/5 px-4 py-3 text-sm text-danger">
+          <div ref={errorRef} tabIndex={-1} role="alert" className="rounded-lg border border-danger/30 bg-danger/5 px-4 py-3 text-sm text-danger">
             <p className="font-medium">The label map could not be saved.</p>
             <ul className="mt-1 list-disc pl-5">
               {editorError.map((message, index) => <li key={`${message}-${index}`}>{message}</li>)}
@@ -284,6 +315,7 @@ export default function ModelDetailPage() {
                 key={entry.home_label}
                 entry={entry}
                 disabled={isActive}
+                invalid={emptyEntries.includes(entry.home_label) && entry.source_classes.length === 0}
                 availableClasses={classes.data ?? []}
                 onChange={(next) => setDraft((value) => value && ({ ...value, entries: value.entries.map((item, itemIndex) => itemIndex === index ? next : item) }))}
               />
@@ -330,12 +362,16 @@ export default function ModelDetailPage() {
 interface LabelMapRowProps {
   entry: LabelMapEntry;
   disabled: boolean;
+  invalid: boolean;
   availableClasses: string[];
   onChange: (entry: LabelMapEntry) => void;
 }
 
-function LabelMapRow({ entry, disabled, availableClasses, onChange }: LabelMapRowProps) {
+function LabelMapRow({ entry, disabled, invalid, availableClasses, onChange }: LabelMapRowProps) {
   const [search, setSearch] = useState("");
+  const requestFocus = useFocusRequest();
+  const chipsRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
   const suggestions = search.trim()
     ? availableClasses.filter((item) => !entry.source_classes.includes(item) && item.toLowerCase().includes(search.trim().toLowerCase())).slice(0, 10)
     : [];
@@ -355,8 +391,8 @@ function LabelMapRow({ entry, disabled, availableClasses, onChange }: LabelMapRo
       <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(15rem,1fr)_10rem]">
         <div>
           <label htmlFor={inputId} className="text-xs font-medium text-muted">Source classes</label>
-          <div className="mt-1 flex flex-wrap gap-1.5" aria-label={`${labelText(entry.home_label)} selected source classes`}>
-            {entry.source_classes.map((sourceClass) => (
+          <div ref={chipsRef} className="mt-1 flex flex-wrap gap-1.5" aria-label={`${labelText(entry.home_label)} selected source classes`}>
+            {entry.source_classes.map((sourceClass, chipIndex) => (
               <span key={sourceClass} className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-1 text-xs text-primary">
                 {sourceClass}
                 {!disabled && (
@@ -364,7 +400,14 @@ function LabelMapRow({ entry, disabled, availableClasses, onChange }: LabelMapRo
                     type="button"
                     aria-label={`Remove ${sourceClass} from ${labelText(entry.home_label)}`}
                     className="rounded px-1 hover:bg-primary/10 focus:outline-none focus:ring-2 focus:ring-primary"
-                    onClick={() => onChange({ ...entry, source_classes: entry.source_classes.filter((item) => item !== sourceClass) })}
+                    onClick={() => {
+                      onChange({ ...entry, source_classes: entry.source_classes.filter((item) => item !== sourceClass) });
+                      // This chip disappears: go to the next one, else the previous one, else the search box.
+                      requestFocus(() => {
+                        const left = chipsRef.current?.querySelectorAll("button");
+                        return left?.length ? left[Math.min(chipIndex, left.length - 1)] : searchRef.current;
+                      });
+                    }}
                   >
                     ×
                   </button>
@@ -376,6 +419,9 @@ function LabelMapRow({ entry, disabled, availableClasses, onChange }: LabelMapRo
             <div className="relative mt-2">
               <input
                 id={inputId}
+                ref={searchRef}
+                aria-invalid={invalid || undefined}
+                aria-describedby={invalid ? `${inputId}-error` : undefined}
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
                 placeholder="Search model classes"
@@ -383,6 +429,11 @@ function LabelMapRow({ entry, disabled, availableClasses, onChange }: LabelMapRo
                 aria-controls={`${inputId}-suggestions`}
                 className="w-full rounded-md border border-border-strong bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
               />
+              {invalid && (
+                <p id={`${inputId}-error`} className="mt-1 text-xs text-danger">
+                  Choose at least one source class.
+                </p>
+              )}
               {suggestions.length > 0 && (
                 <ul id={`${inputId}-suggestions`} className="absolute z-10 mt-1 max-h-48 w-full overflow-auto rounded-md border border-border bg-surface p-1 shadow-pop">
                   {suggestions.map((suggestion) => (
@@ -393,6 +444,7 @@ function LabelMapRow({ entry, disabled, availableClasses, onChange }: LabelMapRo
                         onClick={() => {
                           onChange({ ...entry, source_classes: [...entry.source_classes, suggestion] });
                           setSearch("");
+                          requestFocus(() => searchRef.current); // the suggestion disappears
                         }}
                       >
                         {suggestion}
