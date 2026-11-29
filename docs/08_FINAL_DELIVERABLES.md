@@ -114,7 +114,7 @@ everything when idle, destroy after grading (`06` §6).
 | I-7 revocation | Mohit | done (`tests/integration/test_c4_revocation.py`; S-6 60 s cache in `homeai_common`) |
 | I-8 worker scale | Renuka | done (`tests/integration/test_c3_worker_scale.py`, green locally with 2 workers: 20 clips, one detection and one claim each, both workers took part, 0 failed; skips with fewer than 2 workers; not run on AWS) |
 | E2E-1 test + `web/e2e/e2e-intrusion.spec.ts` | all (C4 leads the UI spec) | API test done (`tests/integration/test_e2e_intrusion.py`, green locally: alert on the owner overview 1.8 s after upload); UI spec to do |
-| Playwright `c1-feed-setup`, `c3-model-activate`, `c4-login-settings` | Ekant, Renuka, Mohit | `c1-feed-setup` done (C1-14); others to do (`c2-alert-lifecycle` done) |
+| Playwright `c1-feed-setup`, `c3-model-activate`, `c4-login-settings` | Ekant, Renuka, Mohit | `c1-feed-setup` done (C1-14); `c3-model-activate` done (`web/e2e/c3-model-activate.spec.ts`, green locally; needs the `eval-v1` set in the stack's S3; not part of CI); others to do (`c2-alert-lifecycle` done) |
 | Accessibility pass (keyboard-only) per page | each owner | C1 pages done (focus into/out of forms, dialog focus trap, sortable headers, labelled Play); C2 pages done (focus after alert actions, false-positive dialog trap, named row controls, visible filter focus, field errors announced and focused); C3 to do; C4 pages done (headings refocused after actions, aria-invalid + first-error focus on settings/tenants forms, labelled icon-only buttons) |
 | README: architecture, setup, demo accounts, dataset credits (ESC-50, YAMNet/AudioSet) | Mohit | partly done |
 | Backups: restore drill on AWS | Renuka | to do |
