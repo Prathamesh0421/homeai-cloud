@@ -471,3 +471,402 @@ describe("ActivityPage", () => {
     expect(screen.getByText(/needs at least 14 active days/)).toBeInTheDocument();
   });
 });
+
+// --- Keyboard accessibility (B3) -------------------------------------------------------------
+//
+// jsdom keeps focus on a button that becomes disabled; browsers move it to <body>. ``press``
+// reproduces the browser: focus the button, activate it, then drop focus.
+
+function press(element: HTMLElement) {
+  element.focus();
+  fireEvent.click(element);
+  element.blur();
+}
+
+/** A reply the test releases by hand, to act while a request is still running. */
+function held(body: unknown) {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const fetchMock = vi.mocked(fetch);
+  const inner = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation(async (url, init) => {
+    if ((init?.method ?? "GET") !== "POST") return inner(url, init);
+    await gate;
+    return new Response(JSON.stringify(body), { status: 200 });
+  });
+  return release;
+}
+
+const UUID_1 = "aaaaaaaa-0000-4000-8000-000000000001";
+const UUID_2 = "bbbbbbbb-0000-4000-8000-000000000002";
+
+describe("Records keyboard access", () => {
+  function renderRecords() {
+    stubFetch({
+      "GET /api/v1/records/detections": {
+        body: page([
+          { id: UUID_1, top_label: "dog", top_confidence: 0.6, house_id: HOUSE },
+          { id: UUID_2, top_label: "cough", top_confidence: 0.7, house_id: HOUSE },
+        ]),
+      },
+    });
+    return renderPage("/ops/records", <RecordsPage />, "/ops/records");
+  }
+
+  it("opens a record from a button in its row", async () => {
+    renderRecords();
+    const open = await screen.findByRole("button", { name: `View record ${UUID_2}` });
+    open.focus();
+    fireEvent.click(open);
+    expect(within(screen.getByRole("dialog", { name: "Record detail" })).getByText(/"top_label": "cough"/)).toBeInTheDocument();
+  });
+
+  it("moves focus into the detail panel, keeps it there, and returns it on Escape", async () => {
+    renderRecords();
+    const open = await screen.findByRole("button", { name: `View record ${UUID_1}` });
+    open.focus();
+    fireEvent.click(open);
+    const drawer = screen.getByRole("dialog", { name: "Record detail" });
+    const close = within(drawer).getByRole("button", { name: "Close" });
+    expect(drawer).toHaveAttribute("aria-modal", "true");
+    expect(close).toHaveFocus();
+    // The only control: Tab and Shift+Tab are cancelled, so focus cannot leave the panel.
+    expect(fireEvent.keyDown(close, { key: "Tab" })).toBe(false);
+    expect(fireEvent.keyDown(close, { key: "Tab", shiftKey: true })).toBe(false);
+    expect(close).toHaveFocus();
+    fireEvent.keyDown(close, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(open).toHaveFocus();
+  });
+
+  it("makes Copy ID reachable, named by its value, and announces the copy", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    renderRecords();
+    const copy = await screen.findByRole("button", { name: `Copy ID ${UUID_2}` });
+    expect(copy).not.toHaveAttribute("tabindex");
+    expect(screen.getByRole("button", { name: `Copy ID ${UUID_1}` })).toBeInTheDocument();
+    fireEvent.click(copy);
+    expect(writeText).toHaveBeenCalledWith(UUID_2);
+    expect((await screen.findByText(`Copied ID ${UUID_2}`)).closest('[role="status"]')).not.toBeNull();
+  });
+
+  it("keeps focus on the filter when Clear disappears", async () => {
+    renderRecords();
+    const filter = await screen.findByRole("textbox", { name: "Filter" });
+    fireEvent.change(filter, { target: { value: "top_label:dog" } });
+    press(screen.getByRole("button", { name: "Clear" }));
+    expect(screen.queryByRole("button", { name: "Clear" })).not.toBeInTheDocument();
+    expect(filter).toHaveFocus();
+  });
+
+  it("exposes the selected entity", async () => {
+    renderRecords();
+    expect(screen.getByRole("button", { name: "detections" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "houses" })).toHaveAttribute("aria-pressed", "false");
+  });
+});
+
+describe("Create version dialog keyboard access", () => {
+  function renderModels(post: { status?: number; body: unknown }) {
+    const stub = stubFetch({
+      "GET /api/v1/models": { body: { data: [model()] } },
+      "GET /api/v1/models/deployment": { body: { data: deployment() } },
+      "GET /api/v1/models/m9": { body: { data: modelDetail({ model_id: "m9", version: "2.0.0", status: "registered" }) } },
+      "GET /api/v1/models/classes": { body: { data: { classes: [] } } },
+      "POST /api/v1/models": post,
+    });
+    renderPage("/ops/models", <ModelsPage />, "/ops/models", <ModelDetailPage />);
+    return stub;
+  }
+
+  async function openDialog() {
+    const opener = await screen.findByRole("button", { name: "New version" });
+    opener.focus();
+    fireEvent.click(opener);
+    const dialog = screen.getByRole("dialog", { name: "New model version" });
+    return { opener, dialog, version: within(dialog).getByLabelText("Version") };
+  }
+
+  it("moves focus in, traps Tab, closes on Escape and Cancel, and returns focus", async () => {
+    renderModels({ body: {} });
+    const { opener, dialog, version } = await openDialog();
+    expect(dialog).toHaveAttribute("aria-modal", "true");
+    expect(version).toHaveFocus();
+    // Create is disabled while the field is empty, so Cancel is last.
+    fireEvent.keyDown(version, { key: "Tab", shiftKey: true });
+    const cancel = within(dialog).getByRole("button", { name: "Cancel" });
+    expect(cancel).toHaveFocus();
+    fireEvent.keyDown(cancel, { key: "Tab" });
+    expect(version).toHaveFocus();
+    fireEvent.keyDown(version, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(opener).toHaveFocus();
+
+    const again = await openDialog();
+    press(within(again.dialog).getByRole("button", { name: "Cancel" }));
+    expect(opener).toHaveFocus();
+  });
+
+  it("submits with Enter and announces, marks and focuses a rejected version", async () => {
+    const { calls } = renderModels({ status: 409, body: { error: { code: "version_exists", message: "version already exists" } } });
+    const { dialog, version } = await openDialog();
+    // Enter in a field submits its form when the form has an enabled submit button.
+    fireEvent.change(version, { target: { value: "1.0.0" } });
+    expect(within(dialog).getByRole("button", { name: "Create" })).toHaveAttribute("type", "submit");
+    version.blur();
+    fireEvent.submit(version.closest("form")!);
+    const alert = await within(dialog).findByRole("alert");
+    expect(alert).toHaveTextContent("version already exists");
+    expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
+    expect(version).toHaveAttribute("aria-invalid", "true");
+    expect(version).toHaveAccessibleDescription("version already exists");
+    expect(version).toHaveFocus();
+    fireEvent.change(version, { target: { value: "1.0.1" } });
+    await waitFor(() => expect(version).not.toHaveAttribute("aria-invalid"));
+  });
+
+  it("focuses the new version's heading after creating it", async () => {
+    renderModels({ body: { data: modelDetail({ model_id: "m9", version: "2.0.0", status: "registered" }) } });
+    const { dialog, version } = await openDialog();
+    fireEvent.change(version, { target: { value: "2.0.0" } });
+    press(within(dialog).getByRole("button", { name: "Create" }));
+    const heading = await screen.findByRole("heading", { level: 1, name: "yamnet 2.0.0" });
+    await waitFor(() => expect(heading).toHaveFocus());
+  });
+});
+
+describe("Model detail focus after actions", () => {
+  type Status = "registered" | "evaluated" | "retired" | "active";
+
+  function renderDetail(status: Status, routes: Parameters<typeof stubFetch>[0] = {}) {
+    let current: Status = status;
+    stubFetch({
+      "GET /api/v1/models/m1": () => ({ body: { data: modelDetail({ model_id: "m1", status: current }) } }),
+      "GET /api/v1/models": { body: { data: [model({ model_id: "m1", status })] } },
+      "GET /api/v1/models/classes": { body: { data: { classes: ["Glass", "Shatter", "Breaking glass"] } } },
+      "POST /api/v1/models/m1/activate": () => {
+        current = "active";
+        return { body: { data: modelDetail({ model_id: "m1", status: "active" }) } };
+      },
+      "POST /api/v1/models/m1/evaluate": { body: { data: modelEvaluation() } },
+      "PUT /api/v1/models/m1/label-map": { body: { data: modelDetail({ model_id: "m1", status: "registered" }) } },
+      ...routes,
+    });
+    renderPage("/ops/models/m1", <ModelDetailPage />, "/ops/models/:modelId");
+  }
+  const heading = () => screen.getByRole("heading", { level: 1 });
+  const mapHeading = () => screen.getByRole("heading", { name: "Label map" });
+  const search = () => screen.getByPlaceholderText("Search model classes");
+  const remove = (name: string) => screen.getByRole("button", { name: `Remove ${name} from Glass break` });
+  const changeThreshold = () =>
+    fireEvent.change(screen.getByLabelText("Glass break minimum confidence value"), { target: { value: "0.7" } });
+
+  it.each([
+    ["evaluated", "Activate"],
+    ["retired", "Roll back to this version"],
+  ] as const)("focuses the heading after activating a %s version", async (status, name) => {
+    renderDetail(status);
+    const opener = await screen.findByRole("button", { name });
+    opener.focus();
+    fireEvent.click(opener);
+    press(within(screen.getByRole("dialog")).getByRole("button", { name }));
+    await screen.findByText("Model activated");
+    await waitFor(() => expect(heading()).toHaveFocus());
+  });
+
+  it("returns focus to Evaluate when the evaluation finishes", async () => {
+    renderDetail("registered");
+    const evaluate = await screen.findByRole("button", { name: "Evaluate" });
+    press(evaluate);
+    await screen.findByText("Evaluation complete");
+    await waitFor(() => expect(evaluate).toHaveFocus());
+  });
+
+  it("leaves focus alone if the user moved on while an evaluation was running", async () => {
+    renderDetail("registered");
+    const evaluate = await screen.findByRole("button", { name: "Evaluate" });
+    const release = held({ data: modelEvaluation() });
+    press(evaluate);
+    const elsewhere = screen.getByLabelText("Glass break minimum confidence value");
+    elsewhere.focus();
+    release();
+    await screen.findByText("Evaluation complete");
+    await waitFor(() => expect(evaluate).toBeEnabled());
+    expect(elsewhere).toHaveFocus();
+  });
+
+  it("focuses the label map heading after a save", async () => {
+    renderDetail("registered");
+    await screen.findByRole("button", { name: "Save label map" });
+    changeThreshold();
+    press(screen.getByRole("button", { name: "Save label map" }));
+    await screen.findByText(/Re-evaluate this model/);
+    await waitFor(() => expect(mapHeading()).toHaveFocus());
+  });
+
+  it("focuses the label map heading after a save that was confirmed in the dialog", async () => {
+    renderDetail("evaluated");
+    await screen.findByRole("button", { name: "Save label map" });
+    changeThreshold();
+    const save = screen.getByRole("button", { name: "Save label map" });
+    save.focus();
+    fireEvent.click(save);
+    press(screen.getByRole("button", { name: "Save changes" }));
+    await screen.findByText(/Re-evaluate this model/);
+    await waitFor(() => expect(mapHeading()).toHaveFocus());
+  });
+
+  it("focuses the error when the server rejects a save", async () => {
+    renderDetail("registered", {
+      "PUT /api/v1/models/m1/label-map": { status: 422, body: { error: { code: "invalid_label_map", message: "Invalid label map" } } },
+    });
+    await screen.findByRole("button", { name: "Save label map" });
+    changeThreshold();
+    press(screen.getByRole("button", { name: "Save label map" }));
+    const alert = await screen.findByRole("alert");
+    await waitFor(() => expect(alert).toHaveFocus());
+  });
+
+  it("focuses the label map heading after Reset", async () => {
+    renderDetail("registered");
+    await screen.findByRole("button", { name: "Save label map" });
+    changeThreshold();
+    const reset = screen.getByRole("button", { name: "Reset" });
+    reset.focus();
+    fireEvent.click(reset);
+    await waitFor(() => expect(mapHeading()).toHaveFocus());
+  });
+
+  it("moves to the next class, then the search box, as classes are removed", async () => {
+    renderDetail("registered");
+    await screen.findByRole("button", { name: "Save label map" });
+    press(remove("Glass"));
+    await waitFor(() => expect(remove("Shatter")).toHaveFocus());
+    press(remove("Shatter"));
+    await waitFor(() => expect(search()).toHaveFocus());
+  });
+
+  it("returns to the search box after adding a suggested class", async () => {
+    renderDetail("registered");
+    await screen.findByRole("button", { name: "Save label map" });
+    await waitFor(() => {
+      fireEvent.change(search(), { target: { value: "Break" } });
+      expect(screen.getByRole("button", { name: "Breaking glass" })).toBeInTheDocument();
+    });
+    press(screen.getByRole("button", { name: "Breaking glass" }));
+    await waitFor(() => expect(search()).toHaveFocus());
+  });
+
+  it("marks, describes and focuses a label that has no source class", async () => {
+    renderDetail("registered");
+    await screen.findByRole("button", { name: "Save label map" });
+    press(remove("Glass"));
+    press(remove("Shatter"));
+    expect(search()).not.toHaveAttribute("aria-invalid");
+    press(screen.getByRole("button", { name: "Save label map" }));
+    await waitFor(() => expect(search()).toHaveFocus());
+    expect(search()).toHaveAttribute("aria-invalid", "true");
+    expect(search()).toHaveAccessibleDescription("Choose at least one source class.");
+  });
+});
+
+describe("Classify, Dictionary and Integrity keyboard access", () => {
+  const inStatus = (text: string | RegExp) => screen.getByText(text).closest('[role="status"]');
+
+  function chooseClip() {
+    const file = new File([new Uint8Array([1])], "clip.wav", { type: "audio/wav" });
+    fireEvent.change(screen.getByLabelText("Clip file"), { target: { files: [file] } });
+    return screen.getByRole("button", { name: "Classify" });
+  }
+
+  it("announces a classification result and keeps focus on Classify", async () => {
+    stubFetch({ "POST /api/v1/inference/test": { body: { data: classifyResult() } } });
+    renderPage("/ops/classify", <ClassifyPage />, "/ops/classify");
+    const classify = chooseClip();
+    press(classify);
+    await screen.findByText("Home labels");
+    expect(inStatus("Classification finished. Top label Glass break, confidence 82%.")).not.toBeNull();
+    await waitFor(() => expect(classify).toHaveFocus());
+  });
+
+  it("announces a classification error and keeps focus on Classify", async () => {
+    stubFetch({ "POST /api/v1/inference/test": { status: 500, body: { error: { code: "internal", message: "boom" } } } });
+    renderPage("/ops/classify", <ClassifyPage />, "/ops/classify");
+    const classify = chooseClip();
+    press(classify);
+    expect((await screen.findByText("Classification failed: boom")).closest('[role="alert"]')).not.toBeNull();
+    await waitFor(() => expect(classify).toHaveFocus());
+  });
+
+  it.each([
+    ["Generate", { status: 200, body: { data: { version: "v1", generated_at: "2026-06-01T00:00:00Z", components: [] } } }],
+    ["Generate first version", { status: 404, body: { error: { code: "not_found", message: "none" } } }],
+  ])("returns focus to Generate after pressing %s", async (name, current) => {
+    stubFetch({
+      "GET /api/v1/data-dictionary": current,
+      "GET /api/v1/data-dictionary/versions": { body: { data: [] } },
+      "POST /api/v1/data-dictionary": { body: { data: { version: "v2", entities: 1 } } },
+    });
+    renderPage("/ops/dictionary", <DictionaryPage />, "/ops/dictionary");
+    press(await screen.findByRole("button", { name }));
+    await screen.findByText("Generated v2 (1 entities)");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Generate" })).toHaveFocus());
+  });
+
+  function renderIntegrity(reports: unknown[]) {
+    const done = integrityReport({ report_id: "r1" });
+    stubFetch({
+      "GET /api/v1/integrity-reports": { body: { data: reports } },
+      "GET /api/v1/integrity-reports/r1": { body: { data: done } },
+      "POST /api/v1/integrity-checks": { body: { data: { report_id: "r1", status: "running" } } },
+      "POST /api/v1/media-events/m-1/requeue": { status: 409, body: { error: { code: "not_failed", message: "no" } } },
+    });
+    renderPage("/ops/integrity", <IntegrityPage />, "/ops/integrity");
+  }
+
+  it.each(["Run check", "Run first check"])("announces the finished check and returns focus after %s", async (name) => {
+    renderIntegrity([]);
+    press(await screen.findByRole("button", { name }));
+    await screen.findByText("Check complete");
+    expect(inStatus("Integrity check finished. 2 finding(s).")).not.toBeNull();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Run check" })).toHaveFocus());
+  });
+
+  // A quick answer can re-enable "Run first check" before the browser has moved focus off it, so
+  // focus is still on a button that is about to disappear (no ``blur`` here).
+  it("leaves Run first check even if it never lost focus", async () => {
+    renderIntegrity([]);
+    const first = await screen.findByRole("button", { name: "Run first check" });
+    first.focus();
+    fireEvent.click(first);
+    await screen.findByText("Check complete");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Run check" })).toHaveFocus());
+  });
+
+  it("leaves Generate first version even if it never lost focus", async () => {
+    stubFetch({
+      "GET /api/v1/data-dictionary": { status: 404, body: { error: { code: "not_found", message: "none" } } },
+      "GET /api/v1/data-dictionary/versions": { body: { data: [] } },
+      "POST /api/v1/data-dictionary": { body: { data: { version: "v2", entities: 1 } } },
+    });
+    renderPage("/ops/dictionary", <DictionaryPage />, "/ops/dictionary");
+    const first = await screen.findByRole("button", { name: "Generate first version" });
+    first.focus();
+    fireEvent.click(first);
+    await screen.findByText("Generated v2 (1 entities)");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Generate" })).toHaveFocus());
+  });
+
+  it("exposes the selected report, names each Requeue and keeps focus on it", async () => {
+    renderIntegrity([integrityReport({ report_id: "r1" })]);
+    const row = await screen.findByRole("button", { name: /finding/ });
+    expect(row).not.toHaveAttribute("aria-current");
+    fireEvent.click(row);
+    expect(row).toHaveAttribute("aria-current", "true");
+    const requeue = await screen.findByRole("button", { name: "Requeue m-1" });
+    press(requeue);
+    await screen.findByText("That clip is not in a failed state.");
+    await waitFor(() => expect(requeue).toHaveFocus());
+  });
+});

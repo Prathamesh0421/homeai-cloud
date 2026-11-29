@@ -6,14 +6,24 @@ import { type TestClassifyResult, testClassify } from "../../api/c3";
 import { ApiError } from "../../api/http";
 import { Button, ConfidenceBars, ErrorState } from "../../shared";
 import { labelText, percent } from "./format";
+import { useFocusRequest } from "./a11y";
 
 export default function ClassifyPage() {
   const inputRef = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
 
+  const requestFocus = useFocusRequest();
+  const buttonRef = useRef<HTMLSpanElement>(null);
   const classify = useMutation({
     mutationFn: (f: File) => testClassify(f),
+    // The button was disabled while the request ran (and the error's Retry disappears).
+    onSettled: () => requestFocus(() => buttonRef.current?.querySelector("button")),
   });
+  const announcement = classify.isPending
+    ? "Classifying the clip."
+    : classify.data
+      ? `Classification finished. Top label ${labelText(classify.data.top_label)}, confidence ${percent(classify.data.top_confidence)}.`
+      : "";
 
   return (
     <div className="space-y-5">
@@ -29,23 +39,29 @@ export default function ClassifyPage() {
           aria-label="Clip file"
           onChange={(e) => setFile(e.target.files?.[0] ?? null)}
         />
-        <Button onClick={() => file && classify.mutate(file)} disabled={!file || classify.isPending}>
-          {classify.isPending ? "Classifying…" : "Classify"}
-        </Button>
+        <span ref={buttonRef}>
+          <Button onClick={() => file && classify.mutate(file)} disabled={!file || classify.isPending}>
+            {classify.isPending ? "Classifying…" : "Classify"}
+          </Button>
+        </span>
         {file && <span className="text-xs text-muted">{file.name}</span>}
       </div>
 
+      <p role="status" className="sr-only">{announcement}</p>
+
       {classify.isError && (
-        <ErrorState
-          message={
-            classify.error instanceof ApiError && classify.error.status === 403
-              ? "You don't have access to test classification."
-              : classify.error instanceof ApiError
-                ? `Classification failed: ${classify.error.message}`
-                : "Classification failed."
-          }
-          onRetry={() => file && classify.mutate(file)}
-        />
+        <div role="alert">
+          <ErrorState
+            message={
+              classify.error instanceof ApiError && classify.error.status === 403
+                ? "You don't have access to test classification."
+                : classify.error instanceof ApiError
+                  ? `Classification failed: ${classify.error.message}`
+                  : "Classification failed."
+            }
+            onRetry={() => file && classify.mutate(file)}
+          />
+        </div>
       )}
 
       {classify.data && <Result result={classify.data} />}

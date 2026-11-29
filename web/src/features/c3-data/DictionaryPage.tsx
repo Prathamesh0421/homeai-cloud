@@ -1,6 +1,6 @@
 /** Data Dictionary (/ops/dictionary): entities grouped by owner component, generate, export. */
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getToken } from "../../api/http";
 import {
@@ -14,6 +14,7 @@ import {
 import { ApiError } from "../../api/http";
 import { Button, EmptyState, ErrorState, useToasts } from "../../shared";
 import { BookOpen } from "lucide-react";
+import { useFocusRequest } from "./a11y";
 
 export default function DictionaryPage() {
   const qc = useQueryClient();
@@ -26,6 +27,9 @@ export default function DictionaryPage() {
     queryFn: () => getDictionary(version),
     retry: false,
   });
+
+  const requestFocus = useFocusRequest();
+  const generateRef = useRef<HTMLSpanElement>(null);
 
   const generate = useMutation({
     mutationFn: () => {
@@ -41,6 +45,8 @@ export default function DictionaryPage() {
     onError: (e) => {
       toasts.push({ tone: "error", message: e instanceof ApiError ? e.message : "Could not generate." });
     },
+    // Back to the header button: it was disabled, and "Generate first version" disappears.
+    onSettled: () => requestFocus(() => generateRef.current?.querySelector("button")),
   });
 
   async function downloadCsv() {
@@ -85,9 +91,11 @@ export default function DictionaryPage() {
           <Button variant="secondary" onClick={downloadCsv} disabled={!dict.data}>
             Export CSV
           </Button>
-          <Button onClick={() => generate.mutate()} disabled={generate.isPending}>
-            {generate.isPending ? "Generating…" : "Generate"}
-          </Button>
+          <span ref={generateRef}>
+            <Button onClick={() => generate.mutate()} disabled={generate.isPending}>
+              {generate.isPending ? "Generating…" : "Generate"}
+            </Button>
+          </span>
         </div>
       </div>
 
