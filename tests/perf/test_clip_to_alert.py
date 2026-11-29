@@ -35,7 +35,10 @@ class Response:
 class FakeStack:
     """The gateway as the script sees it: ingest, record lists, alert detail and actions."""
 
-    def __init__(self, *, stuck: int = 0, rate_limit_once: bool = False):
+    def __init__(self, *, stuck: int = 0, rate_limit_once: bool = False, processing=(0,)):
+        self.processing = list(processing)  # panel answers in turn; the last one repeats
+        self.held: list[dict] = []
+        self.retried: set[str] = set()
         self.uploads: list[str] = []
         self.requests: list[tuple[str, str]] = []
         self.stuck = stuck  # the last N clips never finish
@@ -59,7 +62,8 @@ class FakeStack:
         if entity == "clips":
             return [
                 {"id": i, "status": "queued" if i in stuck else "analyzed", "uploaded_at": now,
-                 "detection_id": f"d-{i}", "handoff_status": "none" if i in stuck else "done"}
+                 "detection_id": f"d-{i}", "handoff_status": "none" if i in stuck else "done",
+                 "attempts": 2 if i in self.retried else 1}
                 for i in ids
             ]  # fmt: skip
         if entity == "detections":
@@ -76,6 +80,11 @@ class FakeStack:
         self.requests.append((method, path))
         if method == "POST":
             return Response({})
+        if path == "/api/v1/models/deployment":
+            n = self.processing.pop(0) if len(self.processing) > 1 else self.processing[0]
+            return Response({"data": {"queue": {"processing": n}}})
+        if params and params.get("status") == "processing":
+            return Response({"data": self.held, "meta": {"total": len(self.held)}})
         if self.rate_limit_once:
             self.rate_limit_once = False
             return Response({}, 429, {"Retry-After": "7"})
@@ -259,6 +268,109 @@ def test_a_failed_warmup_stops_before_measuring(tmp_path, capsys):
     assert len(stack.uploads) == 2
     assert "warm-up failed: 1 of 2" in captured.err and "sent=" not in captured.out
     assert not (tmp_path / "out.csv").exists()
+
+
+def _docker(clock, code=0):
+    """A fake docker command runner that notes when each command ran."""
+    calls: list[tuple[float, list[str]]] = []
+
+    def command(cmd):
+        calls.append((clock.t, cmd))
+        if cmd[1] == "inspect":
+            return 0, "abc123\n"
+        return code, "" if code == 0 else "no such container"
+
+    return command, calls
+
+
+def _stop(stack, stop, clock, command, upload_s=60):
+    reader = c2a.Reader(stack, "ops", clock, clock.sleep)
+    c2a.stop_worker(stop, reader, upload_s, "since", command)
+
+
+def test_worker_is_stopped_once_after_the_time_and_with_two_in_processing():
+    stack, clock = FakeStack(processing=(0, 1, 2)), Clock()
+    command, calls = _docker(clock)
+    stop = c2a.WorkerStop("w2", at=20)
+    _stop(stack, stop, clock, command)
+    assert [cmd for _, cmd in calls[1:]] == [["docker", "stop", "-t", "10", "w2"]]
+    assert calls[1][0] == pytest.approx(1000 + 20 + 2 * c2a.STOP_POLL_S)
+    assert (stop.processing, stop.error, stop.held) == (2, None, [])
+
+
+def test_kill_reports_the_clips_the_worker_still_held():
+    stack, clock = FakeStack(processing=(2,)), Clock()
+    stack.held = [{"id": "m1", "worker_id": "abc123-1"}, {"id": "m2", "worker_id": "other-1"}]
+    command, calls = _docker(clock)
+    stop = c2a.WorkerStop("w2", at=0, kill=True)
+    _stop(stack, stop, clock, command)
+    assert calls[1][1] == ["docker", "kill", "w2"]
+    assert stop.held == ["m1"]
+
+
+def test_worker_is_left_alone_if_two_are_never_in_processing():
+    stack, clock = FakeStack(processing=(1,)), Clock()
+    command, calls = _docker(clock)
+    stop = c2a.WorkerStop("w2", at=1)
+    _stop(stack, stop, clock, command, upload_s=2)
+    assert len(calls) == 1  # only the inspect
+    assert "highest seen 1" in stop.error and "not stopped" in stop.error
+
+
+def test_a_failing_docker_command_is_reported():
+    stack, clock = FakeStack(processing=(2,)), Clock()
+    command, _ = _docker(clock, code=1)
+    stop = c2a.WorkerStop("w2", at=0)
+    _stop(stack, stop, clock, command)
+    assert "docker stop -t 10 w2 failed: no such container" in stop.error
+    assert "FAILED" in "\n".join(c2a.stop_report(stop, []))
+
+
+def test_stop_report_separates_retried_clips_from_the_rest():
+    def clip(media_id, sent, done, attempts):
+        return c2a.Clip(
+            "c", media_id=media_id, status="analyzed", handoff_status="done", attempts=attempts,
+            sent_at=sent, handoff_at=done, handoff_worker="w1",
+        )  # fmt: skip
+
+    clips = [clip("fast", 100.0, 102.0, 1), clip("held", 120.0, 245.0, 2)]
+    stop = c2a.WorkerStop("w2", 20, True, 2, started_at=121.0, returned_at=121.2, held=["held"])
+    text = "\n".join(c2a.stop_report(stop, clips))
+    assert "docker kill w2 at +21.0 s" in text and "processing=2" in text
+    assert "held: attempts=2 status=analyzed clip → handoff 125000 ms handed off by w1" in text
+    assert "retried 125000 ms (n=1), others 2000 ms (n=1)" in text
+    assert "last handoff 124.0 s after the stop" in text and "120 s visibility" in text
+
+
+@pytest.mark.parametrize(("processing", "expected"), [(2, 0), (0, 1)])
+def test_run_with_a_worker_stop(processing, expected, tmp_path, capsys):
+    stack = FakeStack(processing=(processing,))
+    stack.retried = {"m002"}
+    args = c2a.parse_args(
+        ["--rate", "1000", "--clips", "4", "--stop-container", "w2", "--stop-at", "0",
+         "--csv", str(tmp_path / "out.csv")]
+    )  # fmt: skip
+    clock = Clock()
+    command, _ = _docker(clock)
+    assert c2a.run(args, lambda: stack, clock, clock.sleep, command) == expected
+    out = capsys.readouterr().out
+    assert "retried clips (attempts > 1): 1" in out
+    assert ("worker stop: FAILED" in out) is bool(expected)
+    assert [r["attempts"] for r in csv.DictReader((tmp_path / "out.csv").open())][1] == "2"
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--kill"],
+        ["--stop-at", "5"],
+        ["--stop-container", "w", "--base-url", "http://44.226.166.194"],
+        ["--stop-container", "w", "--clips", "10", "--rate", "1", "--stop-at", "30"],
+    ],
+)
+def test_bad_worker_stop_options_are_refused(argv):
+    with pytest.raises(SystemExit):
+        c2a.parse_args(argv)
 
 
 @pytest.mark.parametrize("url", ["http://44.226.166.194", "https://homeai.example"])

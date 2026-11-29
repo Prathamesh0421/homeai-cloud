@@ -15,6 +15,11 @@ Clips are tracked with one list call about every 2 s (C3 allows 60 record reads 
 afterwards. ``--warmup N`` first sends N clips and waits for them, so a cold stack does not set
 the p95; they are in no number and not in the CSV.
 
+``--stop-container NAME`` stops one worker (``--kill`` crashes it) at the first moment from
+``--stop-at`` seconds when the deployment panel shows 2 clips in processing, and reports which
+clips it held and which were retried. A clip held by a killed worker is reclaimed by another only
+after the 120 s visibility timeout, so use ``--timeout 240``.
+
     python scripts/perf/clip_to_alert.py --clips 100 --rate 2 --workers 1 \\
         --compose-project c3s7a --csv results/clip_to_alert_1worker.csv
 
@@ -35,7 +40,7 @@ import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from pathlib import Path
@@ -58,6 +63,8 @@ POLL_S = 2.0
 SECONDS_PER_READ = 1.2  # stays under C3's 60 reads a minute
 OFFSET_WARN_S = 0.5
 D2_TARGET_MS = 5000
+STOP_WHEN_PROCESSING = 2
+STOP_POLL_S = 0.05
 STAGES = (
     ("upload → queued", "upload_to_queued_ms"),
     ("queued → analyzed", "queued_to_analyzed_ms"),
@@ -82,7 +89,7 @@ STAGE_COLUMNS = (
     "server_upload_to_detected_ms",
 )
 CSV_COLUMNS = [
-    *("media_id", "clip", "alert_clip", "status", "handoff_status"),
+    *("media_id", "clip", "alert_clip", "status", "handoff_status", "attempts", "handoff_worker"),
     *TIME_COLUMNS[:5],
     *("handoff_source", "alert_id"),
     *TIME_COLUMNS[5:],
@@ -100,6 +107,8 @@ class Clip:
     media_id: str | None = None
     status: str = "not_uploaded"
     handoff_status: str | None = None
+    attempts: int | None = None  # claims made by workers; above 1 means it was retried
+    handoff_worker: str | None = None  # container whose log shows the handoff
     detection_id: str | None = None
     sent_at: float | None = None
     response_at: float | None = None
@@ -273,6 +282,7 @@ def poll_clips(reader: Reader, clips: list[Clip], since: str) -> None:
         c.uploaded_at = parse_time(row.get("uploaded_at"))
         c.handoff_status = row.get("handoff_status")
         c.detection_id = row.get("detection_id")
+        c.attempts = row.get("attempts")
         c.error = row.get("error") if c.status == "failed" else None
         if c.status == "analyzed":
             c.observed_at = seen
@@ -301,6 +311,124 @@ def track(
         reader.sleep(max(POLL_S, (reader.requests - before) * SECONDS_PER_READ))
 
 
+# --- stopping a worker ----------------------------------------------------------------------
+
+
+@dataclass
+class WorkerStop:
+    """One worker stopped during the upload phase, and what happened."""
+
+    container: str
+    at: float  # earliest time, in seconds after the uploads start
+    kill: bool = False
+    processing: int | None = None  # clips the panel showed in processing just before
+    started_at: float | None = None
+    returned_at: float | None = None
+    held: list[str] = field(default_factory=list)  # still claimed by it after the command
+    error: str | None = None
+
+    @property
+    def command(self) -> list[str]:
+        if self.kill:
+            return ["docker", "kill", self.container]
+        return ["docker", "stop", "-t", "10", self.container]
+
+
+def stop_worker(
+    stop: WorkerStop,
+    reader: Reader,
+    upload_s: float,
+    since: str,
+    command: Callable[[list[str]], tuple[int, str]],
+) -> None:
+    """Wait for ``stop.at``, then for 2 clips in processing, and stop the container once.
+    Problems go in ``stop.error``; the run carries on."""
+    clock, sleep = reader.clock, reader.sleep
+    start = clock()
+    try:
+        code, out = command(
+            ["docker", "inspect", "--format", "{{.Config.Hostname}}", stop.container]
+        )
+        if code:
+            stop.error = f"docker inspect failed: {out.strip()[:200]}"
+            return
+        hostname = out.strip()
+        sleep(max(0.0, start + stop.at - clock()))
+        highest = 0
+        while True:
+            panel = reader.get("/api/v1/models/deployment")["data"]
+            processing = panel["queue"]["processing"]
+            highest = max(highest, processing)
+            if processing >= STOP_WHEN_PROCESSING:
+                break
+            if clock() >= start + upload_s:
+                stop.error = (
+                    f"processing never reached {STOP_WHEN_PROCESSING} while clips were being "
+                    f"uploaded (highest seen {highest}); the worker was not stopped"
+                )
+                return
+            sleep(STOP_POLL_S)
+        stop.processing = processing
+        stop.started_at = clock()
+        code, out = command(stop.command)
+        stop.returned_at = clock()
+        if code:
+            stop.error = f"{' '.join(stop.command)} failed: {out.strip()[:200]}"
+            return
+        rows = reader.get(
+            "/api/v1/records/clips",
+            page=1,
+            page_size=PAGE_SIZE,
+            status="processing",
+            **{"from": since},
+        )["data"]
+        # A worker id is "<container hostname>-<pid>".
+        stop.held = [
+            row["id"] for row in rows if str(row.get("worker_id")).startswith(f"{hostname}-")
+        ]
+    except Exception as exc:  # reported with the results
+        stop.error = f"{type(exc).__name__}: {exc}"[:300]
+
+
+def stop_report(stop: WorkerStop, clips: list[Clip]) -> list[str]:
+    if stop.error:
+        return ["", f"worker stop: FAILED: {stop.error}"]
+    first = min(c.sent_at for c in clips if c.sent_at is not None)
+    retried = [c for c in clips if (c.attempts or 0) > 1]
+    others = [c for c in clips if (c.attempts or 0) <= 1]
+
+    def longest(group: list[Clip]) -> str:
+        xs = [v for c in group if (v := stage_values(c)["clip_to_handoff_ms"]) is not None]
+        return f"{max(xs):.0f} ms (n={len(xs)})" if xs else "none"
+
+    out = [
+        "",
+        f"worker stop: {' '.join(stop.command)} at +{stop.started_at - first:.1f} s after the first "
+        f"upload (processing={stop.processing} on the deployment panel); "
+        f"returned after {stop.returned_at - stop.started_at:.1f} s",
+        f"  still claimed by that worker after the command: {len(stop.held)} clip(s) "
+        + " ".join(stop.held),
+        f"  retried clips (attempts > 1): {len(retried)}",
+    ]
+    for c in retried:
+        total = stage_values(c)["clip_to_handoff_ms"]
+        out.append(
+            f"    {c.media_id}: attempts={c.attempts} status={c.status} "
+            + ("no handoff" if total is None else f"clip → handoff {total:.0f} ms")
+            + f" handed off by {c.handoff_worker or 'unknown'}"
+        )
+    out.append(f"  longest clip → handoff: retried {longest(retried)}, others {longest(others)}")
+    done = [c.handoff_at for c in clips if c.ok and c.handoff_at is not None]
+    if done:
+        out.append(f"  last handoff {max(done) - stop.started_at:.1f} s after the stop")
+    if stop.kill:
+        out.append(
+            "  a clip a killed worker was processing waits for the 120 s visibility timeout "
+            "before another worker reclaims it."
+        )
+    return out
+
+
 # --- after the run --------------------------------------------------------------------------
 
 
@@ -310,10 +438,14 @@ def run_command(cmd: list[str]) -> tuple[int, str]:
 
 
 def handoff_log_times(
-    project: str, since: str, run: Callable[[list[str]], tuple[int, str]] = run_command
+    project: str,
+    since: str,
+    run: Callable[[list[str]], tuple[int, str]] = run_command,
+    owners: dict[str, str] | None = None,
 ) -> dict[str, float]:
     """``detection_id -> time`` of the first ``handoff ok`` line in the c3-worker logs, using
-    Docker's own timestamps. The line carries no media id; clips are matched by detection id."""
+    Docker's own timestamps. The line carries no media id; clips are matched by detection id.
+    ``owners``, if given, is filled with the container that logged each of those lines."""
     filters = (f"project={project}", "service=c3-worker")
     ps = ["docker", "ps", "-a", "--format", "{{.Names}}"]
     for value in filters:
@@ -334,14 +466,20 @@ def handoff_log_times(
                 at = parse_time(f"{head}.{(fraction + '000000')[:6]}+00:00")
             except (ValueError, KeyError, TypeError, AttributeError):
                 continue
-            times[detection_id] = min(at, times.get(detection_id, at))
+            if detection_id not in times or at < times[detection_id]:
+                times[detection_id] = at
+                if owners is not None:
+                    owners[detection_id] = name
     return times
 
 
-def apply_handoff(clips: list[Clip], log_times: dict[str, float]) -> None:
+def apply_handoff(
+    clips: list[Clip], log_times: dict[str, float], owners: dict[str, str] | None = None
+) -> None:
     for c in clips:
         if not c.ok:
             continue
+        c.handoff_worker = (owners or {}).get(c.detection_id)
         if c.detection_id in log_times:
             c.handoff_at, c.handoff_source = log_times[c.detection_id], "worker log"
         else:
@@ -452,6 +590,7 @@ def report(args, clips: list[Clip], offset: float | None, reader: Reader, in_tim
         f"handoff_not_done={pending} unfinished={unfinished} "
         f"({'all finished' if in_time else f'timed out after {args.timeout:g} s'})",
         f"record reads={reader.requests} 429 responses={reader.rate_limited}",
+        f"retried clips (attempts > 1): {sum((c.attempts or 0) > 1 for c in clips)}",
     ]
     totals = column("clip_to_handoff_ms")
     if totals:
@@ -517,11 +656,23 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     p.add_argument("--compose-project", help="read handoff times from this project's worker logs")
     p.add_argument("--warmup", type=int, default=0, help="unmeasured clips sent before the run")
+    p.add_argument("--stop-container", help="c3-worker container to stop during the uploads")
+    p.add_argument(
+        "--stop-at", type=float, help="earliest stop, seconds after uploads start (default 20)"
+    )
+    p.add_argument("--kill", action="store_true", help="docker kill instead of docker stop")
     args = p.parse_args(argv)
     if args.clips < 1 or not 0 <= args.alert_clips <= args.clips:
         p.error("--clips must be >= 1 and --alert-clips between 0 and --clips")
     if args.warmup < 0:
         p.error("--warmup must be 0 or more")
+    if not args.stop_container and (args.kill or args.stop_at is not None):
+        p.error("--kill and --stop-at need --stop-container")
+    if args.stop_container and not is_local(args.base_url):
+        p.error("--stop-container drives the local Docker stack: use a localhost URL")
+    args.stop_at = 20.0 if args.stop_at is None else args.stop_at
+    if args.stop_container and not 0 <= args.stop_at < args.clips / args.rate:
+        p.error("--stop-at must fall inside the upload phase (clips / rate seconds)")
     if args.alert_clips and not is_local(args.base_url) and not args.allow_alerts:
         p.error("alert clips raise real alerts and notify: non-local URL needs --allow-alerts")
     if args.alert_clips and seed_ids.FEEDS[args.feed][1] != "maple":
@@ -614,8 +765,26 @@ def run(
     log_since = iso(clock() + (offset or 0) - 5)
     reader = Reader(stack, ops, clock, sleep)
 
+    stop = stopper = None
+    if args.stop_container:
+        stop = WorkerStop(args.stop_container, args.stop_at, args.kill)
+        stopper = threading.Thread(
+            target=stop_worker,
+            args=(
+                stop,
+                Reader(stack_factory(), ops, clock, sleep),
+                args.clips / args.rate,
+                since,
+                command,
+            ),
+            daemon=True,
+        )
+        stopper.start()
+
     try:
         in_time = send_and_track(args, clips, stack_factory, reader, since, clock, sleep)
+        if stopper:
+            stopper.join()
         add_detections(reader, clips, since)
         add_alerts(reader, owner, clips, since)
     finally:
@@ -627,17 +796,21 @@ def run(
                 print(f"[clip_to_alert] could not resolve {problem}", file=sys.stderr)
 
     log_times: dict[str, float] = {}
+    owners: dict[str, str] = {}
     if args.compose_project:
-        log_times = handoff_log_times(args.compose_project, log_since, command)
+        log_times = handoff_log_times(args.compose_project, log_since, command, owners)
         if not log_times:
             print("[clip_to_alert] no handoff lines in the worker logs; using polling")
-    apply_handoff(clips, log_times)
+    apply_handoff(clips, log_times, owners)
 
     print(report(args, clips, offset, reader, in_time))
+    if stop:
+        print("\n".join(stop_report(stop, clips)))
     if args.csv:
         write_csv(args.csv, clips)
         print(f"\n[clip_to_alert] wrote {args.csv}")
-    return 0 if in_time and all(c.ok for c in clips) else 1
+    stopped = stop is None or stop.error is None
+    return 0 if in_time and stopped and all(c.ok for c in clips) else 1
 
 
 def main(argv: list[str] | None = None) -> int:
