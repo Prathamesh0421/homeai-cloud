@@ -31,19 +31,36 @@ PROJECT="${project_name}"
 APP_DIR="/opt/homeai-cloud"
 LOG_GROUP="${log_group_base}/user-data"
 
+# Retry apt when Ubuntu security mirrors flake (520 / temporary hashsum mismatch).
+apt_retry() {
+  local n=1 max=5
+  while true; do
+    if "$@"; then
+      return 0
+    fi
+    if [ "$${n}" -ge "$${max}" ]; then
+      echo "[user-data-api] apt failed after $${max} attempts: $*" >&2
+      return 1
+    fi
+    echo "[user-data-api] apt retry $${n}/$${max}: $*" >&2
+    n=$((n + 1))
+    sleep $((n * 5))
+  done
+}
+
 # ---------------------------------------------------------------------------
 # 1. Packages — Docker Engine + Compose plugin + AWS CLI + CloudWatch agent
 # ---------------------------------------------------------------------------
 if ! command -v docker >/dev/null 2>&1; then
-  apt-get update -y
-  apt-get install -y ca-certificates curl gnupg unzip git jq
+  apt_retry apt-get update -y
+  apt_retry apt-get install -y ca-certificates curl gnupg unzip git jq
   install -m 0755 -d /etc/apt/keyrings
   curl -fsSL https://download.docker.com/linux/ubuntu/gpg | gpg --dearmor -o /etc/apt/keyrings/docker.gpg
   chmod a+r /etc/apt/keyrings/docker.gpg
   echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo \"$VERSION_CODENAME\") stable" \
     > /etc/apt/sources.list.d/docker.list
-  apt-get update -y
-  apt-get install -y docker-ce docker-ce-cli containerd.io docker-compose-plugin
+  apt_retry apt-get update -y
+  apt_retry apt-get install -y docker-ce docker-ce-cli containerd.io docker-compose-plugin
   systemctl enable --now docker
 fi
 

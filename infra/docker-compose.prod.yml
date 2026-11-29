@@ -92,6 +92,8 @@ services:
       HANDOFF_MODE: call
       DEMO_MODE: ${DEMO_MODE:-0}
       SERVICE_CLIENT_ID: c3-worker
+    # Worker ASG has no local c3-data/mongo; do not wait on API-tier services.
+    depends_on: !override []
 
   caddy:
     image: ${WEB_IMAGE:-homeai-caddy}

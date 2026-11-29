@@ -20,20 +20,39 @@ IMAGE_TAG="${ecr_image_tag}"
 PROJECT="${project_name}"
 APP_DIR="/opt/homeai-cloud"
 LOG_GROUP="${log_group_base}/user-data"
+# ALB DNS for worker → API (C2/C4). Compose hostnames like c2-alerts only resolve on the API host.
+ALB_DNS="${alb_dns_name}"
+
+# Retry apt when Ubuntu security mirrors flake (520 / temporary hashsum mismatch).
+apt_retry() {
+  local n=1 max=5
+  while true; do
+    if "$@"; then
+      return 0
+    fi
+    if [ "$${n}" -ge "$${max}" ]; then
+      echo "[user-data-worker] apt failed after $${max} attempts: $*" >&2
+      return 1
+    fi
+    echo "[user-data-worker] apt retry $${n}/$${max}: $*" >&2
+    n=$((n + 1))
+    sleep $((n * 5))
+  done
+}
 
 # ---------------------------------------------------------------------------
 # 1. Packages (idempotent)
 # ---------------------------------------------------------------------------
 if ! command -v docker >/dev/null 2>&1; then
-  apt-get update -y
-  apt-get install -y ca-certificates curl gnupg unzip git jq
+  apt_retry apt-get update -y
+  apt_retry apt-get install -y ca-certificates curl gnupg unzip git jq
   install -m 0755 -d /etc/apt/keyrings
   curl -fsSL https://download.docker.com/linux/ubuntu/gpg | gpg --dearmor -o /etc/apt/keyrings/docker.gpg
   chmod a+r /etc/apt/keyrings/docker.gpg
   echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo \"$VERSION_CODENAME\") stable" \
     > /etc/apt/sources.list.d/docker.list
-  apt-get update -y
-  apt-get install -y docker-ce docker-ce-cli containerd.io docker-compose-plugin
+  apt_retry apt-get update -y
+  apt_retry apt-get install -y docker-ce docker-ce-cli containerd.io docker-compose-plugin
   systemctl enable --now docker
 fi
 
@@ -120,6 +139,20 @@ fi
 } >> "$${APP_DIR}/.env"
 chmod 600 "$${APP_DIR}/.env"
 
+# Point C2/C4/JWKS at the ALB. runtime-env is shared with API hosts where
+# compose DNS (c2-alerts, c4-dashboard) works; on the worker those names do not.
+if [ -n "$${ALB_DNS}" ]; then
+  ALB_BASE="http://$${ALB_DNS}"
+  sed -i \
+    -e "s|^C2_BASE_URL=.*|C2_BASE_URL=$${ALB_BASE}|" \
+    -e "s|^C4_BASE_URL=.*|C4_BASE_URL=$${ALB_BASE}|" \
+    -e "s|^C1_BASE_URL=.*|C1_BASE_URL=$${ALB_BASE}|" \
+    -e "s|^C3_BASE_URL=.*|C3_BASE_URL=$${ALB_BASE}|" \
+    -e "s|^JWKS_URL=.*|JWKS_URL=$${ALB_BASE}/.well-known/jwks.json|" \
+    "$${APP_DIR}/.env"
+  echo "[user-data-worker] inter-service URLs → $${ALB_BASE}"
+fi
+
 # ---------------------------------------------------------------------------
 # 3. ECR login + worker only
 # ---------------------------------------------------------------------------
@@ -131,10 +164,8 @@ docker pull "$${ECR_REGISTRY}/$${PROJECT}/c3-worker:$${IMAGE_TAG}" \
   || echo "[warn] ECR pull failed — falling back to --build (slow on boot)"
 
 COMPOSE=(docker compose -f infra/docker-compose.yml -f infra/docker-compose.prod.yml --env-file "$${APP_DIR}/.env")
-# Worker hosts: no mongo/caddy when Atlas is configured (A-2). Until then, start
-# mongo only if MONGO_HOST still points at the compose service name.
-# Prefer --profile worker once S-1 lands; today use explicit service + c3 profile.
-# No --build fallback: the prod overlay sets `image:` to ECR repos.
-"$${COMPOSE[@]}" --profile c3 up -d --no-build c3-worker
+# Worker hosts: c3-worker only (no mongo/caddy/API). --no-deps so compose does
+# not pull in c3-data/c4 from the base file's depends_on (prod clears it).
+"$${COMPOSE[@]}" --profile c3 up -d --no-build --no-deps c3-worker
 
 echo "[user-data-worker] done $(date -u +%Y-%m-%dT%H:%MZ)"
