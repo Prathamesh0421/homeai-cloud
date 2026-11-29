@@ -4,15 +4,18 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
 
 import boto3
 import pytest
-from app.services.backlog_metric import BacklogPublisher, count_backlog
+from app.main import create_app
+from app.services.backlog_metric import THREAD_NAME, BacklogPublisher, count_backlog
 from app.settings import Settings
 from botocore.stub import Stubber
+from fastapi.testclient import TestClient
 from pymongo import MongoClient
 
 pytestmark = pytest.mark.integration
@@ -180,3 +183,83 @@ def test_two_copies_each_publish_the_same_values(scratch):
     assert len(first.calls) == len(second.calls) == 1
     assert _values(first.calls[0]) == _values(second.calls[0])
     assert _values(first.calls[0])["QueuedClips"] == 5
+
+
+# -- wired into the API (the app's lifespan starts and stops the publisher) --------------------
+
+
+@pytest.fixture
+def app_settings(pg_url, scratch):
+    """Settings for a real app. ``scratch`` is used only for its Mongo-or-skip check."""
+    return Settings(
+        env="test",
+        database_url=pg_url,
+        mongo_url=os.environ["MONGO_URL_C3"],
+        backlog_metric_enabled=True,
+        backlog_metric_interval=1,
+    )
+
+
+def _app(settings: Settings, client: _Client):
+    app = create_app(settings)
+    app.state.cloudwatch_client_factory = lambda: client
+    return app
+
+
+def _threads() -> list[threading.Thread]:
+    return [t for t in threading.enumerate() if t.name == THREAD_NAME]
+
+
+def _wait_for(condition, timeout: float = 5.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while not condition() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    return condition()
+
+
+def test_app_with_the_flag_off_starts_no_publisher(app_settings):
+    assert Settings(env="test").backlog_metric_enabled is False
+    off = app_settings.model_copy(update={"backlog_metric_enabled": False})
+    client = _Client()
+    with TestClient(_app(off, client)):
+        assert _threads() == []
+        time.sleep(1.2)
+    assert client.calls == []
+
+
+def test_app_publishes_and_stops_the_thread_on_shutdown(app_settings):
+    client = _Client()
+    with TestClient(_app(app_settings, client)):
+        [thread] = _threads()
+        assert _wait_for(lambda: client.calls)
+        stopping = time.monotonic()
+    assert time.monotonic() - stopping < 5
+    assert not thread.is_alive()
+
+
+def test_app_stays_healthy_when_cloudwatch_fails(app_settings):
+    client = _Client(failures=1000)
+    with TestClient(_app(app_settings, client)) as http:
+        assert _wait_for(lambda: client.failures < 1000)
+        assert http.get("/api/v1/health/c3").status_code == 200
+        assert _threads()
+
+
+def test_two_app_copies_publish_the_same_values_independently(app_settings):
+    clients = _Client(), _Client()
+    events = MongoClient(app_settings.mongo_url).get_default_database()["media_events"]
+    seeded = [{"_id": f"s7-{uuid.uuid4()}", "status": "queued"} for _ in range(3)]
+    events.insert_many(seeded)
+    try:
+        with TestClient(_app(app_settings, clients[1])):
+            with TestClient(_app(app_settings, clients[0])):
+                assert _wait_for(lambda: all(c.calls for c in clients))
+                first, second = (_values(c.calls[-1]) for c in clients)
+                assert first == second
+                assert first["QueuedClips"] >= len(seeded)
+            before = len(clients[1].calls)
+            # One copy has shut down; the other keeps publishing.
+            assert _wait_for(lambda: len(clients[1].calls) >= before + 2)
+    finally:
+        events.delete_many({"_id": {"$in": [d["_id"] for d in seeded]}})
+        events.database.client.close()
