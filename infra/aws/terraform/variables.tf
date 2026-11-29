@@ -135,9 +135,15 @@ variable "worker_asg_desired" {
 }
 
 variable "cpu_target_percent" {
-  description = "Target tracking CPU utilization for both ASGs (A-7). Worker backlog metric is optional later."
+  description = "Target tracking CPU utilization for both ASGs (A-7). CPU remains the fallback alongside the worker backlog policy."
   type        = number
   default     = 60
+}
+
+variable "worker_backlog_target" {
+  description = "Target tracking value for HomeAI/C3 BacklogPerWorker (Average) on the worker ASG (A-7 / S-7)."
+  type        = number
+  default     = 5
 }
 
 variable "ecr_image_tag" {

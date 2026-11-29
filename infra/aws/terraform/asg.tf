@@ -172,8 +172,9 @@ resource "aws_autoscaling_group" "worker" {
   }
 }
 
-# Target tracking — CPU 60% (A-7). Worker backlog custom metric (S-7) can replace
-# this later; keep CPU as the fallback so scale works before C3 publishes backlog.
+# Target tracking — CPU 60% (A-7). Worker also tracks HomeAI/C3 BacklogPerWorker
+# (Average; S-7). Both policies may recommend capacity; ASG takes the higher. Keep
+# CPU so scale still works if the backlog metric is sparse (pre-Atlas / metric off).
 resource "aws_autoscaling_policy" "api_cpu" {
   count = var.enable_asg ? 1 : 0
 
@@ -201,5 +202,22 @@ resource "aws_autoscaling_policy" "worker_cpu" {
       predefined_metric_type = "ASGAverageCPUUtilization"
     }
     target_value = var.cpu_target_percent
+  }
+}
+
+resource "aws_autoscaling_policy" "worker_backlog" {
+  count = var.enable_asg ? 1 : 0
+
+  name                   = "${local.name_prefix}-worker-backlog"
+  autoscaling_group_name = aws_autoscaling_group.worker[0].name
+  policy_type            = "TargetTrackingScaling"
+
+  target_tracking_configuration {
+    customized_metric_specification {
+      metric_name = "BacklogPerWorker"
+      namespace   = "HomeAI/C3"
+      statistic   = "Average"
+    }
+    target_value = var.worker_backlog_target
   }
 }
