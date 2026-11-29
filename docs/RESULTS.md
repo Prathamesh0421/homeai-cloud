@@ -17,10 +17,16 @@ owner.maple@acme.test for `alerts`/`dashboard`, c3-worker service client for `ev
 |---|---|---|---|---|---|---|
 | `GET /alerts` | 1 | 5 | 2046 | 68 | 92 | 0.0 % |
 | `GET /alerts` | 2 | 10 | 4064 | 67 | 115 | 0.0 % |
-| `POST /alerts/evaluate` | 1 | — | — | — | — | blocked (c3-worker ASG at desired 0; see follow-ups) |
-| `POST /alerts/evaluate` | 2 | — | — | — | — | blocked (c3-worker ASG at desired 0; see follow-ups) |
+| `POST /alerts/evaluate` | ALB | 10 | 2544 | 102 | 209 | 0.0 % |
 | `GET /dashboard/summary` | 1 | 5 | 251 | 547 | 922 | 0.0 % |
 | `GET /dashboard/summary` | 2 | 10 | 521 | 541 | 896 | 0.0 % |
+
+`evaluate` row: 29 Nov 2026, through the same ALB with c3-worker started on the API host for the
+window (the worker ASG would use a different Mongo until Atlas, A-2), so C3 hands detections to C2.
+`api_load.py --endpoints evaluate,alerts --concurrency 10 --duration 30` re-sends one stored
+no_alert detection (`cough.wav`, `no_rule_match`): the full rule path, no alert or email. In the same
+run `GET /alerts` gave 2738 requests, p50 96 / p95 190 ms, 0 %. p95 209 ms is inside D2's
+`/alerts/evaluate` target (< 500 ms).
 
 `POST /alerts/evaluate`, local scaled stack instead (MacBook arm64, Docker Desktop, S-1 override +
 S-2 Caddy, 2 copies of every service, `HANDOFF_MODE=call`; 29 Nov 2026). Both endpoints together,
@@ -167,6 +173,8 @@ A-0 secrets, 28 Nov 2026:
 |---|---|---|
 | I-5 `test_i5_summary_marks_c3_unavailable_when_stopped` (happy path) | passed (1.92 s) | compose-stop variant skipped (`HOMEAI_ALLOW_COMPOSE_STOP` unset) — guarded in PR #42 |
 | I-7 `test_i7_logout_revokes_token_on_c1_c2_c3` | passed (55.7 s) | JWKS + revocation polled through the ALB; S-6 lock fix on `RevocationCache` is live |
+| I-2, I-3 `test_c2_detections.py` + I-6 `test_c2_tenant_isolation.py` (C2) | 13 passed (20.8 s), 29 Nov | real clips through C1 → C3 (c3-worker on the API host for the window) → C2: glass_break 0.557 → intrusion/high, duplicate on resend; cough.wav no label, dog 0.722 held in quiet hours; contact order, sensitivity; Sunrise/Oak owners never see Maple's alert (lists, stats, by id 403, actions 403, staff routes 403) |
+| Playwright `c2-alert-lifecycle.spec.ts` | 2 passed, 1 skipped (11.1 s), 29 Nov | owner opens, acknowledges and resolves a real alert; ops room rule + duplicate 409. Public alert-view test skipped: its `view_link` only exists with `DEMO_MODE=1` (off on AWS outside the demo window) |
 
 ## S-8 — c4-dashboard detail (AWS ALB + API ASG, 28 Nov 2026)
 
