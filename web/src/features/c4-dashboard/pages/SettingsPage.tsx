@@ -73,9 +73,10 @@ function toTimeInput(isoOrHm: string | null): string {
   return isoOrHm.slice(0, 5);
 }
 
-function fromTimeInput(hm: string): string | null {
+/** C4 `TimeStr` is HH:MM only (`schemas/settings.py`); never send HH:MM:SS. */
+export function fromTimeInput(hm: string): string | null {
   if (!hm.trim()) return null;
-  return hm.length === 5 ? `${hm}:00` : hm;
+  return hm.slice(0, 5);
 }
 
 export default function SettingsPage() {
