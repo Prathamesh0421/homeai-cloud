@@ -111,7 +111,7 @@ F-06 & Archive feed & feed id & 204 & Post: disabled, \texttt{archived\_at} set,
 F-07 & Ingest clip & feed id, kind, captured\_at, file, client\_clip\_id? & MediaEvent \texttt{queued}; 201 & Pre: feed enabled + assigned; kind matches; $\le$ 50 MB. Post: one S3 object + one record \\
 F-08 & Browse clips & house, feed, period, status & Page of clips & Post: only houses in caller scope \\
 F-09 & Signed playback & media id & S3 URL valid 15 min & Pre: clip in caller scope \\
-F-10 & Derive connectivity & (scheduled, 60 s) & connectivity, status & Post: Table~\ref{tab:c1-dt-conn} applied to every enabled feed \\
+F-10 & Derive connectivity & (scheduled, 60 s) & connectivity, status & Post: Table~\ref{tab:c1-dt-conn} applied to every enabled feed, by one copy per run \\
 \bottomrule
 \end{longtable}
 
@@ -137,17 +137,18 @@ IDs are UUID strings, including \texttt{media\_id}. Times are ISO-8601 UTC. The 
 \textbf{Method} & \textbf{Path} & \textbf{Access} & \textbf{OK} & \textbf{Purpose} \\
 \midrule
 \endhead
-GET, POST & \texttt{/houses} & staff & 200, 201 & List / create houses \\
+GET, POST & \texttt{/houses} & staff (owner: GET, own houses) & 200, 201 & List / create houses \\
 GET, PATCH, DELETE & \texttt{/houses/\{id\}} & staff (owner: GET) & 200, 204 & Read / edit / soft-delete a house \\
 GET, POST & \texttt{/houses/\{id\}/rooms} & staff (owner: GET) & 200, 201 & List / create rooms \\
 PATCH, DELETE & \texttt{/rooms/\{id\}} & staff & 200, 204 & Rename / delete a room \\
+GET & \texttt{/feeds/stats} & staff, service \texttt{feeds:read} & 200 & Feed counts for C4's dashboards (called with C4's own service token) \\
 GET, POST & \texttt{/feeds} & staff (owner: GET) & 200, 201 & List with filters / register a feed \\
 GET, PATCH, DELETE & \texttt{/feeds/\{id\}} & staff (owner: GET) & 200, 204 & Read / rename or reassign room / archive \\
 PATCH & \texttt{/feeds/\{id\}/status} & staff & 200 & Enable or disable \\
 PUT & \texttt{/feeds/\{id\}/config} & staff & 200 & Save a new config version \\
 GET & \texttt{/feeds/\{id\}/config-versions} & staff & 200 & Version history \\
 POST & \texttt{/feeds/\{id\}/\allowbreak config-versions/\allowbreak\{v\}/restore} & staff & 200 & Restore version \texttt{v} as a new version \\
-POST & \texttt{/ingest/clip} & iot\_staff, cloud\_staff, upload service account & 201 & Upload a clip \\
+POST & \texttt{/ingest/clip} & iot\_staff, cloud\_staff, service \texttt{ingest:write} (device-uploader) & 201 (200 duplicate) & Upload a clip \\
 GET & \texttt{/clips} & staff, owner & 200 & Clip Library list \\
 GET & \texttt{/clips/\{media\_id\}} & staff, owner & 200 & One clip record and status \\
 GET & \texttt{/clips/\{media\_id\}/\allowbreak playback-url} & staff, owner, C2/C3 service & 200 & Signed S3 GET URL (15 min) \\
@@ -176,6 +177,10 @@ Registers a camera feed. The feed starts \texttt{provisioned} and disabled, and 
 \texttt{config.network\_label} & body & string & no & Free text, recorded only \\
 \bottomrule
 \end{longtable}
+\noindent Validation as built: a \texttt{house\_id} outside the caller's scope is \texttt{422} on \texttt{house\_id} (not 404),
+a room of another house is \texttt{422} on \texttt{room\_id}, and a name already used in the house (case-insensitive,
+archived feeds excluded) is \texttt{422} on \texttt{name}. Changes to an archived feed answer \texttt{404}; deleting an
+already archived feed is a no-op \texttt{204}.
 
 \subsection{Web service API: PUT /feeds/\{id\}/config and restore}
 \texttt{PUT /feeds/\{id\}/config} takes the three \texttt{config} fields above and appends version $n+1$.
@@ -200,7 +205,7 @@ An optional \texttt{client\_clip\_id} makes retries safe: a repeat for the same 
 \texttt{media\_kind} & form & string & yes & Must match the feed's kind \\
 \texttt{captured\_at} & form & date-time & yes & Capture time (UTC); not more than 5 min in the future \\
 \texttt{client\_clip\_id} & form & string & no & Client idempotency key, unique per feed \\
-\texttt{file} & multipart & binary & yes & \texttt{audio/wav}, \texttt{audio/mpeg} or \texttt{video/mp4}; $\le$ 50 MB \\
+\texttt{file} & multipart & binary & yes & \texttt{audio/wav} (also \texttt{audio/wave}, \texttt{audio/x-wav}), \texttt{audio/mpeg} or \texttt{video/mp4}; its type must match the feed's kind; $\le$ 50 MB \\
 \bottomrule
 \end{longtable}
 \begin{Shaded}
@@ -212,12 +217,18 @@ POST /api/v1/ingest/clip   (multipart: feed_id, media_kind=audio, captured_at, c
 \end{Code}
 \end{Shaded}
 \noindent Errors: \texttt{404 not\_found} (no such feed in scope), \texttt{409 feed\_not\_enabled} (disabled or no room),
-\texttt{413 payload\_too\_large}, \texttt{422 media\_kind\_mismatch} / \texttt{validation\_error}, \texttt{503 storage\_unavailable}.
+\texttt{413 payload\_too\_large}, \texttt{422 media\_kind\_mismatch} (form field or file type does not match the feed) /
+\texttt{validation\_error} (e.g. unsupported content type on \texttt{file}), \texttt{503 storage\_unavailable}. Uploads come
+from staff or from a service token with scope \texttt{ingest:write} (the \texttt{device-uploader} client); a repeat
+\texttt{client\_clip\_id} answers \texttt{200} with \texttt{"duplicate": true}.
 
 \subsection{Web service API: GET /clips and playback URL}
 \texttt{GET /clips} filters by \texttt{house\_id}, \texttt{feed\_id}, \texttt{from}, \texttt{to} and \texttt{status}
-(\texttt{queued}, \texttt{processing}, \texttt{analyzed}, \texttt{failed}) and returns media id, feed, room, capture time,
-size and status. \texttt{GET /clips/\{media\_id\}/playback-url} returns \texttt{\{url, expires\_at\}} where the URL is an
+(\texttt{queued}, \texttt{processing}, \texttt{analyzed}, \texttt{failed}) and returns media id, feed, house (id and name), room,
+capture time, size, status and \texttt{top\_label}, which C1 reads from C3's \texttt{ai\_detections} (read-only; null until
+analysed). \texttt{GET /clips/\{media\_id\}} adds \texttt{tenant\_id}, \texttt{content\_type}, \texttt{s3\_key},
+\texttt{client\_clip\_id}, \texttt{attempts}, \texttt{error}, \texttt{handoff\_status} and \texttt{top\_confidence};
+\texttt{GET /feeds/\{id\}} includes the feed's last five clips. \texttt{GET /clips/\{media\_id\}/playback-url} returns \texttt{\{url, expires\_at\}} where the URL is an
 S3 pre-signed GET valid for 15 minutes. C2's Alert Detail and signed alert view use this endpoint with a service JWT.
 
 \subsection{Error model}
@@ -232,8 +243,8 @@ S3 pre-signed GET valid for 15 minutes. C2's Alert Detail and signed alert view 
 \textbf{HTTP} & \textbf{code} & \textbf{When} \\
 \midrule
 \endhead
-401 / 403 & \texttt{unauthorized} / \texttt{forbidden} & Bad or expired token; role or house outside scope \\
-404 & \texttt{not\_found} & Unknown house, room, feed, version or clip in scope \\
+401 / 403 & \texttt{unauthorized} / \texttt{forbidden} & Bad, expired or revoked token; role not allowed for the operation \\
+404 & \texttt{not\_found} & Unknown house, room, feed, version or clip, \emph{or one outside the caller's tenant or houses} (never 403, so its existence is not revealed) \\
 409 & \texttt{feed\_not\_enabled}, \texttt{room\_required}, \texttt{house\_not\_empty}, \texttt{room\_in\_use} & State rule broken (Tables~\ref{tab:c1-dt-ingest}, \ref{tab:c1-dt-delete}) \\
 413 / 422 & \texttt{payload\_too\_large} / \texttt{validation\_error}, \texttt{media\_kind\_mismatch} & File or field invalid \\
 503 & \texttt{storage\_unavailable} & S3 or MongoDB unavailable; nothing is left half-written \\
@@ -252,12 +263,14 @@ S3 pre-signed GET valid for 15 minutes. C2's Alert Detail and signed alert view 
 \textbf{Interface} & \textbf{Protocol / port} & \textbf{Auth} & \textbf{Data exchanged} \\
 \midrule
 \endhead
-Clients $\rightarrow$ C1 REST & HTTPS 443 via ALB & User / service JWT & All endpoints above (inbound) \\
+Clients $\rightarrow$ C1 REST & HTTPS 443 via ALB, then Caddy on each instance & User / service JWT & All endpoints above (inbound); any running C1 copy may serve a request \\
 C1 $\rightarrow$ Amazon S3 & HTTPS 443 (AWS SDK) & IAM instance role & PUT clip at \texttt{tenants/\{t\}/\allowbreak houses/\{h\}/\allowbreak feeds/\{f\}/\allowbreak yyyy/mm/dd/\allowbreak\{media\_id\}.\{ext\}} with SSE; presigned GET \\
 C1 $\rightarrow$ MongoDB \texttt{media\_events} & TCP 27017 & Per-service DB user & Insert clip record \texttt{queued}; this collection is the queue C3 reads \\
+C1 $\rightarrow$ MongoDB \texttt{ai\_detections} & TCP 27017 & Per-service DB user, read-only & Read \texttt{top\_label} / \texttt{top\_confidence} for clip responses \\
 C1 $\rightarrow$ PostgreSQL (own) & TCP 5432 & Secrets Manager & \texttt{houses}, \texttt{rooms}, \texttt{camera\_feeds}, \texttt{feed\_config\_versions} \\
-C1 $\leftarrow$ C4 JWKS & HTTPS 443 & Public & Public key to verify JWTs (cached 10 min) \\
-C3 / C4 $\rightarrow$ C1 stores & TCP, read-only users & Secrets Manager & C3 record browsing and C4 statistics read C1 data; never write \\
+C1 $\leftarrow$ C4 JWKS, revocation list & HTTPS 443 & Public / service & Public key to verify JWTs (cached 10 min); revoked token ids (cached 60 s, so a revoked user loses access within a minute on every copy) \\
+C3 $\rightarrow$ C1 stores & TCP, read-only user & Secrets Manager & C3 record browsing reads C1 data; never writes \\
+C4 $\rightarrow$ C1 REST & HTTPS & C4 service JWT (\texttt{feeds:read}) & \texttt{GET /feeds/stats} for dashboard counts \\
 \bottomrule
 \end{longtable}
 
@@ -273,10 +286,11 @@ C3 / C4 $\rightarrow$ C1 stores & TCP, read-only users & Secrets Manager & C3 re
 \textbf{Concern} & \textbf{Decision and rationale} \\
 \midrule
 \endhead
-Exactly-once ingest & Server-generated \texttt{media\_id}; optional \texttt{client\_clip\_id} unique per feed; S3 write first, then the record, and the object is deleted if the insert fails. A clip is never queued without bytes. \\
+Exactly-once ingest & Server-generated \texttt{media\_id}; optional \texttt{client\_clip\_id} unique per feed; S3 write first, then the record, and the object is deleted if the insert fails. A clip is never queued without bytes. In the failover drill (one of two C1 copies killed under upload load) only the uploads in flight on that copy failed (5 of 12\,973); a device retrying with the same \texttt{client\_clip\_id} gets \texttt{duplicate: true}, so nothing is stored twice. \\
 Security & Every query filters on the token's \texttt{tenant\_id} and \texttt{house\_ids}; S3 objects are private and encrypted; playback only through 15-minute signed URLs. \\
 Loose coupling & The handoff to C3 is the \texttt{queued} record, not a call, so C1 keeps accepting clips while C3 is busy or down. \\
 History & Config changes and restores append versions; feeds and houses are archived or soft-deleted, so clips and alerts stay traceable. \\
+Several copies & C1 keeps no shared state in process memory, so any number of copies run behind the load balancer. Migrations run under a PostgreSQL advisory lock (copies starting together migrate one at a time), and each \texttt{ConnectivityMonitor} run takes a transaction advisory lock, so only one copy updates feeds per period. \\
 \bottomrule
 \end{longtable}
 
@@ -304,15 +318,15 @@ Figure~\ref{fig:c1-class} shows controllers, domain services, the scheduled \tex
 \textbf{Class} & \textbf{Type} & \textbf{Responsibility} & \textbf{Uses} \\
 \midrule
 \endhead
-\texttt{House-, Feed-, Ingest-, ClipController} & controller & Map REST calls to services; map errors to HTTP codes & \texttt{ScopeGuard}, services \\
-\texttt{ScopeGuard} & policy & Role and tenant/house checks from JWT claims & JWT claims \\
-\texttt{HouseService} & service & Houses and rooms; delete guards & House/Room/Feed repositories \\
-\texttt{FeedService} & service & Register, assign, enable/disable, archive; \texttt{validateForIngest} & \texttt{CameraFeedRepository} \\
-\texttt{FeedConfigVersioning} & service & Append and restore config versions & \texttt{FeedConfigVersion\allowbreak Repository} \\
+House, feed, ingest and clip routers & controller (FastAPI router) & Map REST calls to services; map errors to HTTP codes & role checks, services \\
+Role checks (\texttt{staff}, \texttt{any\_user}, \texttt{staff\_or\_scope}) & policy & Role or service-scope check from JWT claims (403) & JWT claims \\
+\texttt{Scope} & policy (value object) & Tenant/house filter applied to every query; rows outside it are not found (404) & JWT claims \\
+\texttt{HouseService} & service & Houses and rooms; delete guards & \texttt{HouseRepository}, \texttt{RoomRepository}, \texttt{FeedRepository} \\
+\texttt{FeedService} & service & Register, assign, enable/disable, archive; append and restore config versions (built in, no separate class) & \texttt{FeedRepository} \\
 \texttt{IngestService} & service & Validate, idempotency, S3 write, queued record, compensation & \texttt{FeedService}, \texttt{S3MediaGateway}, \texttt{MediaEventRepository} \\
 \texttt{ClipLibrary\allowbreak Service} & service & Scoped clip search; signed playback URL & \texttt{MediaEventRepository}, \texttt{S3MediaGateway} \\
-\texttt{ConnectivityMonitor} & job (60 s) & Derive \texttt{connectivity\_status} and \texttt{active}/\texttt{inactive} & \texttt{CameraFeedRepository} \\
-\texttt{S3MediaGateway} & gateway & put, delete, presign & Amazon S3 \\
+\texttt{ConnectivityMonitor} & job (60 s) & Derive \texttt{connectivity\_status} and \texttt{active}/\texttt{inactive}; one copy per run (advisory lock) & \texttt{FeedRepository} \\
+\texttt{S3MediaGateway} & gateway & put, delete, presign; implements the \texttt{MediaStorage} protocol (tests use a fake) & Amazon S3 \\
 \bottomrule
 \end{longtable}
 
@@ -347,7 +361,7 @@ C1 owns four PostgreSQL tables and the \texttt{media\_events} MongoDB collection
 \end{longtable}
 \textbf{Indexes.} \texttt{camera\_feeds(tenant\_id, house\_id, status)}; \texttt{UNIQUE camera\_feeds(house\_id, name)};
 \texttt{media\_events \{status:1, uploaded\_at:1\}} (C3 queue); \texttt{\{house\_id:1, captured\_at:-1\}} (Clip Library);
-\texttt{UNIQUE \{feed\_id:1, client\_clip\_id:1\}} (sparse). S3 objects move to infrequent access after 30 days and expire after 1 year.
+\texttt{UNIQUE \{feed\_id:1, client\_clip\_id:1\}} (sparse). S3 clip objects move to infrequent access after 30 days and to Glacier after one year (they are not deleted).
 
 \subsection{Program function descriptions}
 \begin{longtable}{L{4.0cm}L{3.8cm}L{6.8cm}}
@@ -434,7 +448,7 @@ enable a feed, including the \texttt{409 room\_required} branch.
 \endhead
 no & -- & -- & -- & -- & \texttt{404 not\_found} \\
 yes & no & -- & -- & -- & \texttt{409 feed\_not\_enabled} \\
-yes & yes & no & -- & -- & \texttt{422 media\_kind\_mismatch} \\
+yes & yes & no (field or file type) & -- & -- & \texttt{422 media\_kind\_mismatch} \\
 yes & yes & yes & no & -- & \texttt{413} / \texttt{422} \\
 yes & yes & yes & yes & yes & 200, return existing record \\
 yes & yes & yes & yes & no & 201: S3 write, insert \texttt{queued} \\
@@ -494,8 +508,8 @@ any & 3 consecutive ingest failures & \texttt{error} & Shown in Camera Feed Mana
 \endhead
 Enable feed & \texttt{room\_id} is null & \texttt{409 room\_required} \\
 Delete house & any enabled feed in house & \texttt{409 house\_not\_empty} \\
-Delete room & any feed assigned to room & \texttt{409 room\_in\_use} \\
-Archive feed & always allowed & disabled; clips and versions kept \\
+Delete room & any non-archived feed assigned to room & \texttt{409 room\_in\_use} (archived feeds pointing to it get \texttt{room\_id} = null) \\
+Archive feed & always allowed (again on an archived feed: no-op \texttt{204}) & disabled; clips and versions kept \\
 \bottomrule
 \end{longtable}
 
@@ -512,10 +526,13 @@ Archive feed & always allowed & disabled; clips and versions kept \\
 \midrule
 \endhead
 Create / edit houses, rooms, feeds, configs & own tenant & any tenant & no (403) \\
-Upload clips & own tenant & any tenant & no \\
+Upload clips & own tenant & any tenant & no (403) \\
 List feeds, clips; playback & own tenant & any tenant & own houses only \\
+Read a row outside that scope & 404 & -- & 404 \\
 \bottomrule
 \end{longtable}
+\noindent Service tokens: \texttt{ingest:write} may upload, \texttt{clips:playback} may get playback URLs, \texttt{feeds:read}
+may read \texttt{/feeds/stats}. Tenant isolation is checked end to end by the I-6 integration test.
 
 % ============================================================================
 \section{Component Graphic User Interface Design}
@@ -536,7 +553,7 @@ Workspace & IoT staff pages under \texttt{/iot/*} in the shared React SPA shell 
 Status encoding & Feed status as icon + word (filled dot \texttt{active}, half dot \texttt{inactive}, open dot \texttt{provisioned}, cross \texttt{error}); connectivity as dot + label + age, never colour alone. \\
 Forms & Add/Edit feed opens a side panel with inline validation from the 422 \texttt{details}; Enable is disabled with a hint while no room is set. \\
 Destructive actions & Disable and Archive are outlined red and need a confirm dialog. \\
-Accessibility & WCAG 2.1 AA contrast, keyboard operation, table headers announced. \\
+Accessibility & WCAG 2.1 AA contrast, full keyboard operation: sortable column headers are buttons that announce their sort order (\texttt{aria-sort}); confirm dialogs move focus to Cancel, keep Tab inside the dialog and return focus to the button that opened them; forms focus their first field and, after save or close, focus returns to the control that opened them; each Play button is named for its clip and moves focus to the player. \\
 \bottomrule
 \end{longtable}
 
