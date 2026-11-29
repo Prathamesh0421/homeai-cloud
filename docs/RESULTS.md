@@ -22,6 +22,24 @@ owner.maple@acme.test for `alerts`/`dashboard`, c3-worker service client for `ev
 | `GET /dashboard/summary` | 1 | 5 | 251 | 547 | 922 | 0.0 % |
 | `GET /dashboard/summary` | 2 | 10 | 521 | 541 | 896 | 0.0 % |
 
+`POST /alerts/evaluate`, local scaled stack instead (MacBook arm64, Docker Desktop, S-1 override +
+S-2 Caddy, 2 copies of every service, `HANDOFF_MODE=call`; 29 Nov 2026). Both endpoints together,
+10 clients for 30 s each; `evaluate` re-sends one stored no_alert detection (`cough.wav`,
+`no_rule_match`: the full rule path, no alert or email), `alerts` as owner.maple@acme.test with one
+open alert. Copies = c2-alerts copies (the rest stay at 2):
+
+| Endpoint | Copies | Concurrency | Requests | p50 (ms) | p95 (ms) | Error rate |
+|---|---|---|---|---|---|---|
+| `POST /alerts/evaluate` | 1 | 10 | 8171 | 35 | 53 | 0.0 % |
+| `POST /alerts/evaluate` | 2 | 10 | 13638 | 21 | 30 | 0.0 % |
+| `GET /alerts` | 1 | 10 | 8960 | 32 | 50 | 0.0 % |
+| `GET /alerts` | 2 | 10 | 14022 | 20 | 34 | 0.0 % |
+
+Reading: a second C2 copy gives 1.7× the throughput (evaluate 272 → 455 req/s) at a lower p95,
+well inside D2's `/alerts/evaluate` target of p95 < 500 ms. One copy is one uvicorn process (no
+`--workers`), so a second copy adds a process; Postgres and Mongo stay shared. Local numbers
+are not comparable with the ALB rows above (no network hop, different hardware).
+
 Reading: 1 → 2 copies roughly doubled throughput (`/alerts` 67.7 → 135.1 req/s;
 `/dashboard` 8.2 → 17.2 req/s) with no error budget change and comparable p50/p95 — the ALB
 spreads traffic across the two targets and the C4 fan-out (C1/C2/C3) scales with it. CSV:
@@ -49,7 +67,7 @@ Stop one copy of each service under load; record error rate and recovery.
 | Service stopped | Load in flight | Client error rate | Recovery time | Notes / screenshot |
 |---|---|---|---|---|
 | c1-iot (1 of 2) | 10 clients, ~13–17k req / 40 s, `GET /feeds` and `POST /ingest/clip` | 0 % on a graceful stop; crash: GET 0 %, POST 5/12973 (0.04 %) | < 0.1 s | details below; `failover_drill.py` |
-| c2-alerts (1 of 2) | — | — | — | owner: Prathamesh (local docker-compose scale drill) |
+| c2-alerts (1 of 2) | 10 clients, ~14–15k req / 40 s, `GET /alerts` and `POST /alerts/evaluate` | 0 % (stop and crash, GET and POST) | 0 s | local scale drill, 29 Nov 2026; details below |
 | c3-data (1 of 2) | 10 clients, `GET /models` (cloud staff): 12581 req / 40 s (graceful stop), 15258 req / 40 s (crash) | 0 % on a graceful stop (0/12581) and on a crash (0/15258) | 0.0 s | 28 Nov, local Docker Compose, 2 `c3-data` copies; `failover_drill.py --service c3-data [--kill]`, stop at t = 10 s |
 | c3-worker (1 of 2) | — | — | — | owner: Renuka (local docker-compose scale drill) |
 | c4-dashboard (1 of 2) | 5 clients, 121 req / 60 s, `GET /dashboard/summary` (owner) | 16.5 % (20/121) | ~38 s (last error at t=54.9 s) | AWS ALB + API ASG, 28 Nov 2026; detail below |
@@ -86,6 +104,30 @@ Docker drops a stopped copy from its DNS at once, and both configurations spread
 (5 s sample: 1334/1216 requests per copy plain, 1605/1621 with `least_conn`). S-2's retry and
 passive health matter where a dead target stays listed for a while (the 5 s DNS refresh, an
 ALB target before deregistration) or a copy refuses connections without being removed.
+
+### S-8 — c2-alerts detail (29 Nov 2026)
+
+Host and layout as the c1-iot drill (MacBook arm64, `-f infra/docker-compose.scale.yml -f
+tests/integration/compose.handoff.yml`, 2 copies of every service), seeded with `scripts/seed.py`;
+one real alert raised first (glass_break.wav through C1 → C3 → C2, 0.557). GET:
+`failover_drill.py --service c2-alerts` (10 clients, 40 s, one copy stopped at t = 10 s, started
+again after). POST: `api_load.py --endpoints evaluate` (10 clients, 40 s) with `docker kill` on one
+copy about 10 s in; the hand-off C3 sends, so the case a client does not retry by itself.
+
+| Load | Stop | Requests | Errors | Recovery | p50 / p95 ms before → after |
+|---|---|---|---|---|---|
+| `GET /alerts?status=open` (owner) | `docker stop` | 13 817 | 0 | 0 s | 19 / 30 → 32 / 52 |
+| `GET /alerts?status=open` (owner) | `docker kill` | 13 680 | 0 | 0 s | 19 / 30 → 32 / 54 |
+| `POST /alerts/evaluate` (c3-worker) | `docker kill` | 15 251 | 0 | 0 s | 24 / 45 over the whole run |
+
+Reading: as for C1, a graceful stop loses nothing. The crash also lost no POST this time: an
+evaluate takes ~24 ms, so few are in flight on the killed copy at the instant it dies (C1's
+192 KB uploads take longer, 5 of 12 973 were lost). It can still happen; it is safe because
+`POST /alerts/evaluate` is idempotent on `detection_id` (C2 plan §4.1), and C3's hand-off client
+retries a 502/503/504 itself (2/4/8 s) and its integrity job re-sends a hand-off left `pending`, so
+a retried evaluate answers `duplicate` instead of raising a second alert. Shared state held across copies: the alert-view rate limit counts in Postgres
+(S-5), migrations take an advisory lock (S-3), and the retry/sync jobs run on one copy at a time
+(advisory locks).
 
 ## A-7 — Auto Scaling scale-out
 
