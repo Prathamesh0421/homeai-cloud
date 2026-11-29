@@ -239,6 +239,28 @@ def test_alert_run_measures_alert_stages_resolves_alerts_and_writes_csv(tmp_path
     assert sum(bool(r["email_sent_at"]) for r in rows) == 2
 
 
+def test_warmup_clips_are_sent_first_and_left_out_of_the_results(tmp_path, capsys):
+    stack = FakeStack()
+    code = _run(stack, tmp_path, "--clips", "4", "--warmup", "3")
+    out = capsys.readouterr().out
+    assert code == 0, out
+    assert len(stack.uploads) == 7
+    assert "warm-up: 3 clips" in out and "sent=4 finished_ok=4" in out
+    assert "| upload → queued | 1 |" in out and "n=4" in out and "n=7" not in out
+    rows = list(csv.DictReader((tmp_path / "out.csv").open()))
+    assert [r["media_id"] for r in rows] == ["m004", "m005", "m006", "m007"]
+
+
+def test_a_failed_warmup_stops_before_measuring(tmp_path, capsys):
+    stack = FakeStack(stuck=1)
+    code = _run(stack, tmp_path, "--clips", "4", "--warmup", "2", "--timeout", "10")
+    captured = capsys.readouterr()
+    assert code == 1
+    assert len(stack.uploads) == 2
+    assert "warm-up failed: 1 of 2" in captured.err and "sent=" not in captured.out
+    assert not (tmp_path / "out.csv").exists()
+
+
 @pytest.mark.parametrize("url", ["http://44.226.166.194", "https://homeai.example"])
 def test_alert_clips_are_refused_on_a_remote_stack_before_anything_runs(url, monkeypatch):
     monkeypatch.setattr(c2a, "run", lambda *a, **k: pytest.fail("must not run"))

@@ -12,7 +12,8 @@ Uploads ``--clips`` clips at ``--rate`` per second through the gateway and times
 
 Clips are tracked with one list call about every 2 s (C3 allows 60 record reads a minute).
 ``--alert-clips N`` makes N of the clips raise a real alert (and notify); they are resolved
-afterwards.
+afterwards. ``--warmup N`` first sends N clips and waits for them, so a cold stack does not set
+the p95; they are in no number and not in the CSV.
 
     python scripts/perf/clip_to_alert.py --clips 100 --rate 2 --workers 1 \\
         --compose-project c3s7a --csv results/clip_to_alert_1worker.csv
@@ -436,6 +437,11 @@ def report(args, clips: list[Clip], offset: float | None, reader: Reader, in_tim
         "queued → analyzed and clip → handoff compare the script clock with the server clock.",
         "analyzed → decision and decision → email have data for alert clips only.",
     ]
+    if args.warmup:
+        out.append(
+            f"warm-up: {args.warmup} clips of {args.clip} were sent and finished first; "
+            "they are not in any number here or in the CSV."
+        )
     if is_local(args.base_url):
         out.append(
             "email sent = C2 sent_at with the log notifier (NOTIFIER=log): a log write, not an email."
@@ -510,9 +516,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--allow-alerts", action="store_true", help="allow alert clips on a non-local stack"
     )
     p.add_argument("--compose-project", help="read handoff times from this project's worker logs")
+    p.add_argument("--warmup", type=int, default=0, help="unmeasured clips sent before the run")
     args = p.parse_args(argv)
     if args.clips < 1 or not 0 <= args.alert_clips <= args.clips:
         p.error("--clips must be >= 1 and --alert-clips between 0 and --clips")
+    if args.warmup < 0:
+        p.error("--warmup must be 0 or more")
     if args.alert_clips and not is_local(args.base_url) and not args.allow_alerts:
         p.error("alert clips raise real alerts and notify: non-local URL needs --allow-alerts")
     if args.alert_clips and seed_ids.FEEDS[args.feed][1] != "maple":
@@ -524,6 +533,42 @@ def default_stack_factory(base_url: str) -> Callable[[], Stack]:
     tokens: dict[str, str] = {}  # shared, so each thread's client logs in only once
     password = os.environ.get("DEMO_PASSWORD", "Demo!2026")
     return lambda: Stack(base_url, password, timeout=30.0, _tokens=tokens)
+
+
+def send_and_track(
+    args: argparse.Namespace,
+    clips: list[Clip],
+    stack_factory: Callable[[], object],
+    reader: Reader,
+    since: str,
+    clock: Callable[[], float],
+    sleep: Callable[[float], None],
+) -> bool:
+    """Upload ``clips`` on the schedule and track them; False if they did not finish in time."""
+    local = threading.local()
+
+    def send(c: Clip) -> None:
+        if not hasattr(local, "stack"):
+            local.stack = stack_factory()
+        upload(local.stack, args.feed, c, clock)
+
+    with ThreadPoolExecutor(max_workers=16) as pool:
+        futures: list = []
+        scheduler = threading.Thread(
+            target=run_schedule,
+            args=(len(clips), args.rate, lambda n: futures.append(pool.submit(send, clips[n]))),
+            kwargs={"sleep": sleep},
+            daemon=True,
+        )
+        scheduler.start()
+
+        def uploads_done() -> bool:
+            return not scheduler.is_alive() and all(f.done() for f in futures)
+
+        try:
+            return track(reader, clips, since, uploads_done, args.timeout)
+        finally:
+            scheduler.join()
 
 
 def run(
@@ -544,6 +589,21 @@ def run(
         flush=True,
     )
 
+    if args.warmup:
+        warm = [Clip(args.clip) for _ in range(args.warmup)]
+        warm_reader = Reader(stack, ops, clock, sleep)
+        warm_since = iso(clock() + (offset or 0) - 60)
+        in_time = send_and_track(args, warm, stack_factory, warm_reader, warm_since, clock, sleep)
+        done = sum(c.ok for c in warm)
+        if not (in_time and done == len(warm)):
+            print(
+                f"[clip_to_alert] warm-up failed: {done} of {len(warm)} clips reached handoff; "
+                "nothing was measured",
+                file=sys.stderr,
+            )
+            return 1
+        print(f"[clip_to_alert] warm-up done: {done} clips, not measured", flush=True)
+
     positions = alert_positions(args.clips, args.alert_clips)
     clips = [
         Clip(args.alert_clip if n in positions else args.clip, n in positions)
@@ -553,38 +613,18 @@ def run(
     since = iso(clock() + (offset or 0) - 60)
     log_since = iso(clock() + (offset or 0) - 5)
     reader = Reader(stack, ops, clock, sleep)
-    local = threading.local()
 
-    def send(c: Clip) -> None:
-        if not hasattr(local, "stack"):
-            local.stack = stack_factory()
-        upload(local.stack, args.feed, c, clock)
-
-    with ThreadPoolExecutor(max_workers=16) as pool:
-        futures: list = []
-        scheduler = threading.Thread(
-            target=run_schedule,
-            args=(args.clips, args.rate, lambda n: futures.append(pool.submit(send, clips[n]))),
-            kwargs={"sleep": sleep},
-            daemon=True,
-        )
-        scheduler.start()
-
-        def uploads_done() -> bool:
-            return not scheduler.is_alive() and all(f.done() for f in futures)
-
-        try:
-            in_time = track(reader, clips, since, uploads_done, args.timeout)
-            add_detections(reader, clips, since)
-            add_alerts(reader, owner, clips, since)
-        finally:
-            scheduler.join()
-            if args.alert_clips:
-                add_alerts(reader, owner, [c for c in clips if not c.alert_id], since)
-                resolved, problems = resolve_alerts(reader, owner, clips)
-                print(f"[clip_to_alert] resolved {resolved} alerts raised by this run")
-                for problem in problems:
-                    print(f"[clip_to_alert] could not resolve {problem}", file=sys.stderr)
+    try:
+        in_time = send_and_track(args, clips, stack_factory, reader, since, clock, sleep)
+        add_detections(reader, clips, since)
+        add_alerts(reader, owner, clips, since)
+    finally:
+        if args.alert_clips:
+            add_alerts(reader, owner, [c for c in clips if not c.alert_id], since)
+            resolved, problems = resolve_alerts(reader, owner, clips)
+            print(f"[clip_to_alert] resolved {resolved} alerts raised by this run")
+            for problem in problems:
+                print(f"[clip_to_alert] could not resolve {problem}", file=sys.stderr)
 
     log_times: dict[str, float] = {}
     if args.compose_project:
