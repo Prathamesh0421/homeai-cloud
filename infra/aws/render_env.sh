@@ -80,6 +80,12 @@ SITE_ADDRESS=${SITE_ADDRESS}
 # Default off; set DEMO_MODE=1 only for the live demo window (A-0).
 DEMO_MODE=${DEMO_MODE:-0}
 
+# S-7 queued-clip backlog metric (HomeAI/C3). Published by the C3 API on API hosts
+# (not workers). Off in local/CI via Settings default; on for AWS so the worker ASG
+# can target-track BacklogPerWorker (Average). Requires Atlas (A-2) for a shared queue.
+C3_BACKLOG_METRIC_ENABLED=true
+C3_BACKLOG_METRIC_INTERVAL=60
+
 # AWS — real services (no LocalStack). Empty endpoint = use the real regional API.
 # C4_AWS_ENDPOINT_URL clears C4's old LocalStack default when present.
 AWS_REGION=${AWS_REGION}
