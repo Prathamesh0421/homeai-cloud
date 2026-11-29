@@ -158,7 +158,7 @@ done
 
 # --env-file .env is explicit: the .env is written root-only (chmod 600) and
 # docker compose's auto .env pickup is unreliable when the file isn't owned by
-# the invoking user. Without this, ${C4_IMAGE} etc. fall back to defaults and
+# the invoking user. Without this, $${C4_IMAGE} etc. fall back to defaults and
 # compose tries to use local image names that don't exist on EC2.
 COMPOSE=(docker compose -f infra/docker-compose.yml -f infra/docker-compose.prod.yml --env-file "$${APP_DIR}/.env")
 # API tier: gateway + app services. Prefer explicit service list so c3-worker

@@ -235,7 +235,9 @@ After [running locally](#run-it-locally), walk the whole pipeline with the seede
 
 ### Demo accounts (local and dev only)
 
-All seeded users share the dev password `Demo!2026`. It is never used on a shared deployment.
+All seeded users share the local/dev password `Demo!2026`. On the public AWS ALB that password was
+rotated (A-0); use the team-held value from Secrets Manager / the AWS runbook
+([`infra/aws/ROTATE_SECRETS.md`](infra/aws/ROTATE_SECRETS.md)), never the string in this README.
 
 | Email                    | Role        | Scope                                                |
 | ------------------------ | ----------- | ---------------------------------------------------- |
@@ -326,5 +328,10 @@ Contract changes are recorded in [`docs/CHANGELOG.md`](docs/CHANGELOG.md).
 
 ## Credits
 
-- **YAMNet:** Google, trained on [AudioSet](https://research.google.com/audioset/). Model via TensorFlow Hub (Apache 2.0).
-- **ESC-50:** K. J. Piczak, _ESC: Dataset for Environmental Sound Classification_ (CC BY-NC 3.0). Used for demo and evaluation clips, academic use only.
+- **YAMNet:** Google Research, trained on [AudioSet](https://research.google.com/audioset/)
+  ([Hershey et al., ICASSP 2017](https://research.google/pubs/pub45611/)). Bundled SavedModel from
+  [TensorFlow Hub](https://tfhub.dev/google/yamnet/1) (Apache 2.0); C3 loads it for clip labels.
+- **ESC-50:** K. J. Piczak, _ESC: Dataset for Environmental Sound Classification_ (CC BY-NC 3.0,
+  academic use only). Real environmental sounds for demos come from ESC-50 via
+  [`scripts/fetch_demo_clips.sh`](scripts/fetch_demo_clips.sh) (`make demo-clips`); `demo_clips/` is
+  gitignored on purpose so the audio is not redistributed in the repo.
