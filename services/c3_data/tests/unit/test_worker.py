@@ -89,5 +89,34 @@ def test_classified_clip_is_counted():
     assert (w.processed, w._latency_total, events.failures) == (1, 40, [])
 
 
+def test_model_is_read_once_per_clip_when_a_reload_lands_mid_call():
+    old = {"model_id": "m1", "version": "1.0.0", "label_map": {"version": "1.0.0"}}
+    new = {"model_id": "m2", "version": "1.1.0", "label_map": {"version": "1.1.0"}}
+    calls: list[tuple] = []
+
+    class _SwappingCache:
+        """The heartbeat thread's swap, landing while classify's arguments are gathered."""
+
+        mapper = None
+
+        @property
+        def runner(self):
+            w._model = new
+            return None
+
+    def _classify(*args):
+        calls.append(args)
+        return {"_id": "det-1", "top_label": "speech"}
+
+    w = _worker(_Events({"_id": "media-1", "attempts": 1}), _Pipeline())
+    w._model, w.cache, w.pipeline.classify = old, _SwappingCache(), _classify
+    w.process_one()
+
+    [(_ev, model, _runner, _mapper, label_map)] = calls
+    assert w._model is new  # the swap did happen
+    assert model is old
+    assert label_map is model["label_map"]
+
+
 def test_empty_queue():
     assert _worker(_Events(None), _Pipeline()).process_one() is False

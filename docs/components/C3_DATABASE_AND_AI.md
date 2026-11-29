@@ -101,7 +101,7 @@ Access: **CS** cloud_staff, **IS** iot_staff, **O** house_owner, **svc** service
 | `POST /models/{id}/artifact` | CS | multipart `.zip` of a TF SavedModel ≤ 200 MB | uploads to `s3://.../models/{name}/{version}/`, sets `source=s3`; optional (stretch) |
 | `PUT /models/{id}/label-map` | CS | label map JSON | 409 `model_active` if active (create a new version instead); status back to `registered` |
 | `POST /models/{id}/evaluate` | CS | `{dataset:"eval-v1"}` | runs evaluation (§4.4) synchronously (≤ 60 s for ~30 clips); stores metrics; `registered` becomes `evaluated`, while `evaluated`, `active`, and `retired` keep their status; 200 metrics |
-| `POST /models/{id}/activate` | CS | `{confirm:true}` | requires status `evaluated` or `retired` (422 otherwise); previous active → `retired`; transaction; workers switch within 10 s |
+| `POST /models/{id}/activate` | CS | `{confirm:true}` | requires status `evaluated` or `retired` (422 otherwise); previous active → `retired`; transaction; workers switch within one heartbeat (default 10 s) plus model load time |
 | `POST /models/{id}/retire` | CS | — | 409 if active |
 | `GET /models/deployment` | CS | — | `{active_model:{id,version}, workers:[heartbeat docs], queue:{queued, processing, failed, analyzed_last_hour}, throughput_per_min, p95_latency_ms}` |
 | `POST /inference/test` | CS, IS | multipart `file` (≤ 20 MB), `model_id?` | **no persistence**: `{model, top_label, top_confidence, labels[], raw_top10:[{class, score}], frames, duration_s, latency_ms}` |
@@ -250,6 +250,15 @@ YAMNet loading: `hub.load("/models/yamnet/1")` (downloaded at build from TF Hub/
 class names from `model.class_map_path()`. Warm up once at start (inference on 1 s of zeros). Keep the
 model in a process-level cache keyed by `model_id`; label map changes need no TF reload.
 
+**Activation window with several copies (S-6).** The active row in `c3.ml_models` is the only shared state; each
+copy has its own cache. An activation (a rollback is an activation of an earlier version) reaches:
+- every **worker** within one heartbeat (`worker_heartbeat_interval`, default 10 s) plus model load and warm-up
+  time. The heartbeat that loads the model also reports the new version to the deployment panel. A clip already
+  being classified finishes on the old model. If the load fails, the worker keeps the old model and retries on
+  the next heartbeat.
+- every **API copy** on its next inference request: the active model is read from PostgreSQL on each request.
+  That first request also pays the load time.
+
 ---
 ## 6. UI (feature folder `c3-data`)
 | Page | Key elements | API |
@@ -311,7 +320,7 @@ Slow (marked `@pytest.mark.slow`, run before demos): real YAMNet on demo clips �
 ## 9. Acceptance checklist
 - [ ] Every uploaded clip ends `analyzed` (or `failed` after 3 attempts) and C2 receives exactly one evaluate per detection.
 - [ ] Two workers never process the same clip (test + live scale demo).
-- [ ] A new model version can be created, edited, evaluated, activated and rolled back from the UI; workers report the new version within 10 s.
+- [ ] A new model version can be created, edited, evaluated, activated and rolled back from the UI; workers report the new version within one heartbeat (default 10 s) plus model load time.
 - [ ] Test Classify returns labels for demo clips with the selected version.
 - [ ] Records are scoped per role/tenant; integrity report finds seeded faults; dictionary covers all stores.
 - [ ] Nightly backup object appears in S3.
