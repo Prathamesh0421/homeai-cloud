@@ -17,6 +17,8 @@ locals {
     repo_ref       = var.repo_ref
     environment    = var.environment
     log_group_base = "/homeai/${var.environment}"
+    # Worker user-data rewrites C2/C4/JWKS to the ALB (compose DNS is API-only).
+    alb_dns_name   = aws_lb.api.dns_name
   }
 }
 
