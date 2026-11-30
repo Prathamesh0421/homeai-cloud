@@ -104,6 +104,33 @@ compare it with the server's `detected_at` and the worker's `handoff ok` log tim
 offset within 0.03 s); the two alert stages use C2's timestamps. "Email sent" is a write by the log
 notifier, not a delivered email. Raw logs and CSVs are kept by the C3 owner, outside the repo.
 
+### S-7 on AWS after the Atlas switch: 5 clips, 1 worker (29 Nov 2026)
+
+Tool: `scripts/perf/clip_to_alert.py`, 5 × `cough.wav` at 2/s with `--alert-clips 0`, through the
+ALB, 21:16:03 to 21:16:10 UTC. One live worker. One run.
+
+Result: 5 sent, 5 analyzed with hand-off `done`, 0 failed, 0 unfinished, 0 retried, 0 rate-limit
+responses, 0 alerts. Every clip's top label was none. The queue read 0 queued and 0 processing
+before and after the run, and the worker's processed count went from 0 to 5.
+
+Atlas, read-only check after the run: all 5 clips `analyzed` with hand-off `done`, each with its
+detection; queue 0; `homeai` data plus indexes 0.44 MiB, 0.085% of the M0 limit.
+
+| Stage | p50 (ms) | p95 (ms) | Max (ms) | Notes |
+|---|---|---|---|---|
+| upload → queued | 260 | 1030 | 1030 | script clock |
+| queued → analyzed | 2563 | 2703 | 2703 | script and server clocks (offset -0.015 s) |
+| upload → detected | 2624 | 2765 | 2765 | server clock only |
+| clip → handoff (total) | 4189 | 4752 | 4752 | approximate, checked every 2 s |
+| analyzed → decision | not measured | not measured | not measured | no alert clips |
+| decision → email sent | not measured | not measured | not measured | no alert clips |
+
+Limits: n=5, so p95 is the slowest clip. The ALB was HTTP only. There was one worker, so this says
+nothing about scale-out. `cough.wav` gets no label here (cough threshold 0.55), so the alert path was
+not exercised. The "clip → handoff" times come from checks every 2 s and are approximate. This is a
+check that AWS works through Atlas, not a load measurement. Raw log and CSV are kept by the C3
+owner, outside the repo.
+
 ## S-8 — Failover drill
 
 Stop one copy of each service under load; record error rate and recovery.
