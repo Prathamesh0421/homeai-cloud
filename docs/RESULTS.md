@@ -220,18 +220,23 @@ and the I-8 test passed with both workers taking clips.
 
 ## A-7 — Auto Scaling scale-out
 
-API ASG target CPU 60 %; worker ASG on queued-clip metric (fallback CPU).
-ALB URL: `homeai-prod-alb-665011090.us-west-2.elb.amazonaws.com` · Date: 28 Nov 2026
+API ASG target CPU 60 %; worker ASG on `HomeAI/C3` `BacklogPerWorker` (Average, target 5; fallback CPU 60 %).
+ALB URL: `homeai-prod-alb-665011090.us-west-2.elb.amazonaws.com` · Dates: 28 Nov 2026 (API), 30 Nov 2026 (worker)
 
 | ASG | Trigger | Min → observed max | Time to healthy target | Evidence |
 |---|---|---|---|---|
 | API | manual `desired_capacity` 1 → 2 (A-7 scale-out evidence) | 1 → 2 | ~3 min (user-data + ECR pull + compose up + ALB healthy threshold 2 × 15 s) | `aws ec2 describe-launch-templates`, ALB target health `healthy` for both; `results/api_load_alb_2copy.csv` |
-| Worker | queued-clip / CPU (not exercised this run) | 0 → 0 | — | desired 0 for cost; see follow-ups |
+| Worker | `BacklogPerWorker` target tracking (target 5) | 1 → 2 | ~3.5 min from first `BacklogPerWorker=40` datapoint (01:50Z) to second instance InService (01:53:48Z); new host user-data finished 01:55Z | CloudWatch `HomeAI/C3` (`results/a7_backlog_per_worker.json`, `results/a7_queued_clips.json`); ASG activity `TargetTracking-…-AlarmHigh` → desired 1→2 launching `i-0b2ee48a79a90f534` (`results/a7_worker_scale_activities.json`) |
 
-Note: scale-out was demonstrated by raising `desired_capacity` from 1 to 2 and confirming both
-targets became `healthy` behind the ALB, then running `api_load.py --copies 2` (S-7 row above).
-CPU-based auto-scaling policy is wired in Terraform (`aws_autoscaling_policy` target tracking
-60 %); the manual step stands in for the metric trigger for evidence purposes.
+### Worker backlog scale-out drill (30 Nov 2026 UTC)
+
+1. Confirmed `c3-worker` only on the worker host (`964d4f65a9d8` / `homeai-c3-worker-1` on `i-00ffb04575314b01f`); none on the API host.
+2. Stopped **only** the `c3-worker` container (host stayed InService).
+3. Uploaded 40 non-alert clips (`scripts/perf/clip_to_alert.py --clips 40 --rate 5 --alert-clips 0`) against the ALB. With the worker stopped, `QueuedClips` / `BacklogPerWorker` held at **40** for several one-minute samples (`ActiveWorkers` 0).
+4. Target-tracking policy `homeai-prod-worker-backlog` alarmed and raised desired capacity **1 → 2**; second instance `i-0b2ee48a79a90f534` launched and completed user-data (`c3-worker` up).
+5. Restarted `c3-worker` on the original host (`964d4f65a9d8`). Desired set back to **1** after evidence for cost.
+
+API note (28 Nov): scale-out was also shown by raising `desired_capacity` 1 → 2 and confirming both ALB targets healthy, then `api_load.py --copies 2`.
 
 ## A-8 — CloudWatch observability
 
@@ -278,9 +283,22 @@ to the surviving target and errors stopped. This is the expected ALB failover sh
 shorter health-check interval or connection draining would shrink the window. Raw data:
 `results/s8_failover_raw.json`.
 
+## B4 — Backup / restore drill (AWS, 30 Nov 2026)
+
+On-demand backup on the worker host (`python -m app.jobs.backup`) wrote
+`s3://homeai-cmpe281-547250341198/backups/2026-11-30/` (`c3_pg.dump`,
+`mongo/{ai_detections,activity_patterns,worker_heartbeats}.archive.gz`,
+`c3_media_events_fields.json`). Artifacts downloaded to `results/b4-restore/`;
+mongo archives pass `gzip -t`; media_events fields JSON parses (45 docs). Live Atlas
+was not restored with `--drop` (would wipe demo detections). Procedure matches
+`services/c3_data/README.md`; unit/integration coverage remains
+`tests/integration/test_backup_restore.py`. Notes: `results/b4_restore_drill.md`.
+
 ## Screenshots / artifacts
 
 - [x] ALB target health — `aws elbv2 describe-target-health` (both targets `healthy`)
-- [x] ASG activity history — `aws autoscaling describe-auto-scaling-groups` (API desired 1, worker desired 0)
+- [x] ASG activity history — API 1→2 (28 Nov); worker backlog 1→2 (30 Nov, `results/a7_worker_scale_activities.json`)
 - [x] CloudWatch log groups + alarms — `aws logs describe-log-groups`, `aws cloudwatch describe-alarms`
 - [x] Perf CSV / logs — `results/api_load_alb_1copy.csv`, `results/api_load_alb_2copy.csv`, `results/s8_failover_raw.json`
+- [x] Worker backlog scale — `results/a7_backlog_per_worker.json`, `results/a7_queued_clips.json`, `results/a7_worker_backlog_scale.log`
+- [x] B4 backup objects — `results/b4_s3_ls.txt`, `results/b4-restore/`
