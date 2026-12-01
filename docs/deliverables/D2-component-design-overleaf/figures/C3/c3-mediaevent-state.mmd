@@ -1,0 +1,36 @@
+---
+config:
+  theme: base
+  fontFamily: Verdana, sans-serif
+  themeVariables:
+    fontFamily: Verdana, sans-serif
+    fontSize: 16px
+    lineColor: "#4a5568"
+    primaryTextColor: "#111111"
+    edgeLabelBackground: "#f7f8fa"
+  flowchart:
+    curve: basis
+    nodeSpacing: 40
+    rankSpacing: 70
+    wrappingWidth: 300
+---
+%% Source of c3-mediaevent-state.png
+flowchart LR
+  begin((" ")):::dot
+  queued("queued"):::q
+  processing("<b>processing</b><br/>——————<br/>claimed over 120 s ago:<br/>reclaimed, attempts + 1,<br/>stays processing"):::p
+  analyzed("analyzed"):::a
+  failed("failed"):::f
+
+  begin -- "C1 records clip" --> queued
+  queued -- "claim (atomic)<br/>attempts + 1" --> processing
+  processing -- "error, attempts < 3" --> queued
+  processing -- "after the handoff:<br/>one write, with<br/>handoff_status" --> analyzed
+  processing -- "error, third or<br/>later attempt" --> failed
+  failed -- "operator requeue<br/>(attempts = 0)" --> queued
+
+  classDef dot fill:#4a5568,stroke:#4a5568
+  classDef q fill:#dde7f2,stroke:#4a5568,stroke-width:1.5px,font-size:19px
+  classDef p fill:#e9e3f1,stroke:#4a5568,stroke-width:1.5px,font-size:16px
+  classDef a fill:#e3eedd,stroke:#4a5568,stroke-width:1.5px,font-size:19px
+  classDef f fill:#f5d9dc,stroke:#4a5568,stroke-width:1.5px,font-size:19px

@@ -1,0 +1,211 @@
+<!doctype html>
+<!-- Source of c3-er.png. C3's five PostgreSQL tables and three MongoDB collections. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: "DejaVu Sans", Verdana, sans-serif; color: #111; background: #f7f8fa; }
+  #frame { position: relative; width: 1300px; padding: 14px 16px 16px 46px; background: #f7f8fa; }
+  .cols { display: flex; align-items: flex-start; }
+  .col { display: flex; flex-direction: column; gap: 18px; }
+  .a { width: 390px; }
+  .b { width: 384px; margin-left: 86px; }
+  .c { width: 258px; margin-left: 128px; }
+  .group { font-size: 14px; font-weight: bold; color: #4a5568; height: 20px; }
+  table { width: 100%; border-collapse: collapse; background: #fff; border: 1.5px solid #4a5568; font-size: 13px; }
+  caption { display: none; }
+  th { background: #e9ecf4; font-size: 16px; padding: 6px 4px; border-bottom: 1px solid #d5dbe5; }
+  td { padding: 2.5px 5px; white-space: nowrap; height: 22px; }
+  td.t { color: #555; }
+  td.k { color: #8a3b12; font-size: 11px; text-align: right; }
+  tr.key td.n { font-weight: bold; }
+  tr.note td { color: #555; font-size: 12px; border-top: 1px solid #d5dbe5; white-space: normal; }
+  .ext table { background: #ececec; }
+  svg { position: absolute; left: 0; top: 0; pointer-events: none; }
+  .legend { display: flex; gap: 28px; font-size: 13px; color: #4a5568; padding-top: 14px; align-items: center; }
+  .legend i { display: inline-block; width: 40px; border-top: 2px solid #4a5568; vertical-align: middle; margin-right: 8px; }
+  .legend i.d { border-top-style: dashed; }
+  .sw { display: inline-block; width: 18px; height: 13px; border: 1px solid #4a5568; background: #fff; vertical-align: middle; margin-right: 8px; }
+  .sw.g { background: #ececec; }
+</style>
+</head>
+<body>
+<div id="frame">
+  <div class="cols">
+    <div class="col a">
+      <div class="group">PostgreSQL, schema c3</div>
+      <table>
+        <tr><th colspan="3">ml_models</th></tr>
+        <tr class="key" id="m_id"><td class="n">model_id</td><td class="t">UUID</td><td class="k">PK</td></tr>
+        <tr><td class="n">name</td><td class="t">VARCHAR(40)</td><td class="k">UQ(name, version)</td></tr>
+        <tr><td class="n">version</td><td class="t">VARCHAR(20)</td><td class="k">UQ(name, version)</td></tr>
+        <tr><td class="n">framework</td><td class="t">VARCHAR(20)</td><td class="k"></td></tr>
+        <tr><td class="n">source</td><td class="t">VARCHAR(10)</td><td class="k">bundled, s3</td></tr>
+        <tr><td class="n">artifact_uri</td><td class="t">TEXT NULL</td><td class="k"></td></tr>
+        <tr><td class="n">label_map</td><td class="t">JSONB</td><td class="k"></td></tr>
+        <tr><td class="n">status</td><td class="t">VARCHAR(10)</td><td class="k">one active</td></tr>
+        <tr><td class="n">metrics</td><td class="t">JSONB NULL</td><td class="k"></td></tr>
+        <tr><td class="n">notes</td><td class="t">TEXT NULL</td><td class="k"></td></tr>
+        <tr><td class="n">created_by</td><td class="t">UUID</td><td class="k"></td></tr>
+        <tr><td class="n">created_at</td><td class="t">TIMESTAMPTZ</td><td class="k"></td></tr>
+        <tr><td class="n">activated_by</td><td class="t">UUID NULL</td><td class="k"></td></tr>
+        <tr><td class="n">activated_at</td><td class="t">TIMESTAMPTZ NULL</td><td class="k"></td></tr>
+        <tr class="note"><td colspan="3">status: registered, evaluated, active, retired</td></tr>
+      </table>
+      <table>
+        <tr><th colspan="3">model_evaluations</th></tr>
+        <tr class="key"><td class="n">evaluation_id</td><td class="t">UUID</td><td class="k">PK</td></tr>
+        <tr class="key" id="e_model"><td class="n">model_id</td><td class="t">UUID</td><td class="k">FK</td></tr>
+        <tr><td class="n">dataset</td><td class="t">VARCHAR(60)</td><td class="k"></td></tr>
+        <tr><td class="n">metrics</td><td class="t">JSONB</td><td class="k"></td></tr>
+        <tr><td class="n">started_at</td><td class="t">TIMESTAMPTZ</td><td class="k"></td></tr>
+        <tr><td class="n">finished_at</td><td class="t">TIMESTAMPTZ NULL</td><td class="k"></td></tr>
+        <tr><td class="n">created_by</td><td class="t">UUID</td><td class="k"></td></tr>
+      </table>
+      <table>
+        <tr><th colspan="3">integrity_reports</th></tr>
+        <tr class="key"><td class="n">report_id</td><td class="t">UUID</td><td class="k">PK</td></tr>
+        <tr><td class="n">requested_by</td><td class="t">UUID NULL</td><td class="k"></td></tr>
+        <tr><td class="n">scope</td><td class="t">JSONB</td><td class="k">one running per tenant</td></tr>
+        <tr><td class="n">status</td><td class="t">VARCHAR(8)</td><td class="k">running, done, failed</td></tr>
+        <tr><td class="n">findings</td><td class="t">JSONB</td><td class="k"></td></tr>
+        <tr><td class="n">started_at</td><td class="t">TIMESTAMPTZ</td><td class="k"></td></tr>
+        <tr><td class="n">finished_at</td><td class="t">TIMESTAMPTZ NULL</td><td class="k"></td></tr>
+      </table>
+      <table>
+        <tr><th colspan="3">data_dictionary_versions</th></tr>
+        <tr class="key"><td class="n">version</td><td class="t">VARCHAR(20)</td><td class="k">PK</td></tr>
+        <tr><td class="n">document</td><td class="t">JSONB</td><td class="k"></td></tr>
+        <tr><td class="n">published_by</td><td class="t">UUID</td><td class="k"></td></tr>
+        <tr><td class="n">published_at</td><td class="t">TIMESTAMPTZ</td><td class="k"></td></tr>
+      </table>
+      <table>
+        <tr><th colspan="3">rate_limit_hits</th></tr>
+        <tr class="key"><td class="n">bucket</td><td class="t">VARCHAR(32)</td><td class="k">PK</td></tr>
+        <tr class="key"><td class="n">key</td><td class="t">VARCHAR(64)</td><td class="k">PK</td></tr>
+        <tr class="key"><td class="n">window_start</td><td class="t">TIMESTAMPTZ</td><td class="k">PK, index</td></tr>
+        <tr><td class="n">hits</td><td class="t">INTEGER</td><td class="k"></td></tr>
+      </table>
+    </div>
+
+    <div class="col b">
+      <div class="group">MongoDB, owned by C3</div>
+      <table>
+        <tr><th colspan="3">ai_detections</th></tr>
+        <tr class="key" id="d_id"><td class="n">_id</td><td class="t">string</td><td class="k">PK</td></tr>
+        <tr class="key" id="d_media"><td class="n">media_id</td><td class="t">string</td><td class="k">UQ</td></tr>
+        <tr><td class="n">tenant_id</td><td class="t">string</td><td class="k"></td></tr>
+        <tr id="d_house"><td class="n">house_id</td><td class="t">string</td><td class="k"></td></tr>
+        <tr id="d_room"><td class="n">room_id</td><td class="t">string or null</td><td class="k"></td></tr>
+        <tr id="d_model"><td class="n">model</td><td class="t">object</td><td class="k">model_id, name, version</td></tr>
+        <tr><td class="n">labels</td><td class="t">array</td><td class="k"></td></tr>
+        <tr><td class="n">top_label</td><td class="t">string</td><td class="k"></td></tr>
+        <tr><td class="n">top_confidence</td><td class="t">double</td><td class="k"></td></tr>
+        <tr><td class="n">detected_at</td><td class="t">date</td><td class="k"></td></tr>
+        <tr class="note"><td colspan="3">labels: label, confidence, source_class, start_s, end_s</td></tr>
+      </table>
+      <table>
+        <tr><th colspan="3">activity_patterns</th></tr>
+        <tr class="key"><td class="n">_id</td><td class="t">string</td><td class="k">PK, house:room:date</td></tr>
+        <tr><td class="n">tenant_id</td><td class="t">string</td><td class="k"></td></tr>
+        <tr><td class="n">house_id</td><td class="t">string</td><td class="k"></td></tr>
+        <tr><td class="n">room_id</td><td class="t">string</td><td class="k"></td></tr>
+        <tr><td class="n">date</td><td class="t">string</td><td class="k">yyyy-mm-dd, UTC</td></tr>
+        <tr><td class="n">hours</td><td class="t">int[24]</td><td class="k"></td></tr>
+        <tr id="p_counted"><td class="n">counted</td><td class="t">string[]</td><td class="k">detection ids</td></tr>
+        <tr><td class="n">baseline_mean</td><td class="t">double[24]</td><td class="k">nightly</td></tr>
+        <tr><td class="n">baseline_std</td><td class="t">double[24]</td><td class="k">nightly</td></tr>
+        <tr><td class="n">anomaly_score</td><td class="t">double or null</td><td class="k">nightly</td></tr>
+        <tr><td class="n">last_activity_at</td><td class="t">date</td><td class="k"></td></tr>
+      </table>
+      <table>
+        <tr><th colspan="3">worker_heartbeats</th></tr>
+        <tr class="key"><td class="n">_id</td><td class="t">string</td><td class="k">PK, worker id</td></tr>
+        <tr><td class="n">hostname</td><td class="t">string</td><td class="k"></td></tr>
+        <tr id="h_model"><td class="n">model_id</td><td class="t">string or null</td><td class="k"></td></tr>
+        <tr><td class="n">model_version</td><td class="t">string or null</td><td class="k"></td></tr>
+        <tr><td class="n">started_at</td><td class="t">date</td><td class="k"></td></tr>
+        <tr><td class="n">last_heartbeat</td><td class="t">date</td><td class="k">expires after 600 s</td></tr>
+        <tr><td class="n">processed</td><td class="t">int</td><td class="k"></td></tr>
+        <tr><td class="n">failed</td><td class="t">int</td><td class="k"></td></tr>
+        <tr><td class="n">avg_latency_ms</td><td class="t">double</td><td class="k"></td></tr>
+      </table>
+    </div>
+
+    <div class="col c ext">
+      <div class="group">Other components</div>
+      <table>
+        <tr><th colspan="3">C1: media_events</th></tr>
+        <tr class="key" id="v_id"><td class="n">_id</td><td class="t">string</td><td class="k">PK</td></tr>
+        <tr class="note"><td colspan="3">C3 writes only these fields:</td></tr>
+        <tr><td class="n">status</td><td class="t">string</td><td class="k"></td></tr>
+        <tr><td class="n">attempts</td><td class="t">int</td><td class="k"></td></tr>
+        <tr><td class="n">claimed_at</td><td class="t">date or null</td><td class="k"></td></tr>
+        <tr><td class="n">worker_id</td><td class="t">string or null</td><td class="k"></td></tr>
+        <tr id="v_det"><td class="n">detection_id</td><td class="t">string or null</td><td class="k"></td></tr>
+        <tr><td class="n">handoff_status</td><td class="t">string</td><td class="k"></td></tr>
+        <tr><td class="n">error</td><td class="t">string or null</td><td class="k"></td></tr>
+      </table>
+      <div style="height: 40px"></div>
+      <table>
+        <tr><th colspan="3">C1: houses, rooms</th></tr>
+        <tr class="key" id="h_house"><td class="n">house_id</td><td class="t">UUID</td><td class="k">PK of houses</td></tr>
+        <tr class="key" id="h_room"><td class="n">room_id</td><td class="t">UUID</td><td class="k">PK of rooms</td></tr>
+        <tr class="note"><td colspan="3">activity_patterns stores the same two ids</td></tr>
+      </table>
+      <div style="height: 40px"></div>
+      <table>
+        <tr><th colspan="3">C2: alerts</th></tr>
+        <tr class="key" id="al_det"><td class="n">detection_id</td><td class="t">UUID</td><td class="k">UQ</td></tr>
+        <tr class="note"><td colspan="3">C2 reads ai_detections with a read-only user</td></tr>
+      </table>
+    </div>
+  </div>
+  <div class="legend">
+    <span><i></i>foreign key</span>
+    <span><i class="d"></i>ID stored without a constraint</span>
+    <span><span class="sw"></span>owned by C3</span>
+    <span><span class="sw g"></span>owned by another component</span>
+  </div>
+  <svg id="wires"></svg>
+</div>
+<script>
+  const frame = document.getElementById("frame").getBoundingClientRect();
+  const svg = document.getElementById("wires");
+  svg.setAttribute("width", frame.width);
+  svg.setAttribute("height", frame.height);
+  const NS = "http://www.w3.org/2000/svg";
+  svg.innerHTML = '<defs><marker id="tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto">' +
+    '<path d="M0,0 L10,5 L0,10 z" fill="#4a5568"/></marker></defs>';
+  const box = (id) => {
+    const r = document.getElementById(id).getBoundingClientRect();
+    return { l: r.left - frame.left, r: r.right - frame.left, y: r.top - frame.top + r.height / 2 };
+  };
+  // [from row, from side, to row, to side, x of the vertical run, shift at the target, dashed]
+  const links = [
+    ["e_model", "l", "m_id", "l", (a, b) => Math.min(a, b) - 26, 0, false],
+    ["d_model", "l", "m_id", "r", (a, b) => b + 58, -4, true],
+    ["h_model", "l", "m_id", "r", (a, b) => b + 30, 5, true],
+    ["p_counted", "r", "d_id", "r", (a, b) => Math.max(a, b) + 22, 6, true],
+    ["v_det", "l", "d_id", "r", (a, b) => b + 52, 0, true],
+    ["al_det", "l", "d_id", "r", (a, b) => b + 82, -6, true],
+      ["d_house", "r", "h_house", "l", (a) => a + 40, 0, true],
+      ["d_room", "r", "h_room", "l", (a) => a + 12, 0, true],
+    ["d_media", "r", "v_id", "l", (a) => a + 108, 0, true],
+  ];
+  for (const [from, fs, to, ts, midx, shift, dashed] of links) {
+    const f = box(from), t = box(to);
+    const x1 = f[fs], x2 = t[ts], mx = midx(x1, x2);
+    const p = document.createElementNS(NS, "path");
+    p.setAttribute("d", `M ${x1} ${f.y} H ${mx} V ${t.y + shift} H ${x2}`);
+    p.setAttribute("fill", "none");
+    p.setAttribute("stroke", "#4a5568");
+    p.setAttribute("stroke-width", "1.6");
+    if (dashed) p.setAttribute("stroke-dasharray", "6 5");
+    p.setAttribute("marker-end", "url(#tip)");
+    svg.appendChild(p);
+  }
+</script>
+</body>
+</html>

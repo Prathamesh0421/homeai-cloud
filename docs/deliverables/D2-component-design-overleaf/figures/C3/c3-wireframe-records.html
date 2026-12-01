@@ -1,0 +1,146 @@
+<!doctype html>
+<!-- Source of c3-wireframe-records.png. Draws /ops/records with sample values. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: "DejaVu Sans", Verdana, sans-serif; color: #2b3340; background: #fff; font-size: 14px; }
+  #frame { width: 1300px; padding: 16px; background: #fff; }
+  .app { display: flex; border: 2px solid #cfd6e0; border-radius: 10px; padding: 18px 14px 14px; gap: 16px; }
+  .area { position: relative; border: 1px solid #9aa5b5; border-radius: 7px; }
+  .num { position: absolute; top: -14px; left: -13px; width: 30px; height: 30px; border-radius: 50%;
+         background: #c4410c; color: #fff; font-weight: bold; font-size: 15px; display: flex;
+         align-items: center; justify-content: center; border: 2px solid #fff; z-index: 2; }
+  .nav { width: 205px; background: #eef1f6; padding: 18px 10px 10px; }
+  .brand { font-size: 17px; font-weight: bold; padding: 0 8px; }
+  .sub { font-size: 11px; color: #6b7686; padding: 3px 8px 8px; }
+  .group { font-size: 11px; color: #6b7686; text-transform: uppercase; padding: 12px 8px 4px; }
+  .item { padding: 6px 8px; border-radius: 5px; }
+  .item.on { background: #d6e2f5; color: #2c5282; font-weight: bold; }
+  .main { width: 702px; display: flex; flex-direction: column; gap: 18px; }
+  .user { display: flex; justify-content: flex-end; align-items: center; gap: 10px;
+          border-bottom: 1px solid #d5dbe5; padding-bottom: 10px; }
+  .avatar { width: 34px; height: 34px; border-radius: 50%; background: #dde3ec; display: flex;
+            align-items: center; justify-content: center; font-size: 12px; }
+  .user small { display: block; font-size: 11px; color: #6b7686; }
+  h1 { font-size: 22px; }
+  .chips { display: flex; gap: 5px; padding: 16px 10px 12px; }
+  .chip { border: 1px solid #9aa5b5; border-radius: 6px; padding: 7px 7px; font-size: 12px; font-weight: bold; }
+  .chip.on { background: #2c5484; border-color: #2c5484; color: #fff; }
+  .filters { display: flex; gap: 10px; align-items: center; padding: 16px 12px 12px; }
+  .select, .input { border: 1px solid #9aa5b5; border-radius: 6px; padding: 8px 10px; font-size: 13px; }
+  .select { width: 170px; display: flex; justify-content: space-between; }
+  .input { width: 230px; color: #6b7686; }
+  .input b { color: #2b3340; font-weight: normal; margin-right: 8px; }
+  .clear { font-size: 13px; color: #4a5568; padding: 8px 4px; }
+  .results { padding: 16px 10px 8px; }
+  .note { font-size: 12px; color: #6b7686; padding: 0 2px 10px; }
+  table { width: 100%; border-collapse: collapse; border: 1px solid #9aa5b5; font-size: 12px; }
+  th { background: #eef1f6; color: #4a5568; text-align: left; text-transform: uppercase; font-size: 11px; padding: 10px 7px; }
+  td { padding: 11px 7px; border-top: 1px solid #d5dbe5; white-space: nowrap; }
+  .copy { color: #6b7686; margin-left: 4px; }
+  .view { border: 1px solid #9aa5b5; border-radius: 5px; padding: 3px 8px; color: #4a5568; }
+  .more { text-align: center; color: #6b7686; }
+  .pager { display: flex; justify-content: space-between; align-items: center; padding: 10px 2px 2px; font-size: 12px; color: #6b7686; }
+  .pager span.btn { border: 1px solid #9aa5b5; border-radius: 5px; padding: 5px 10px; margin: 0 3px; }
+  .pager span.off { opacity: .45; }
+  .drawer { width: 305px; border: 2px solid #2c5484; padding: 20px 12px 12px; box-shadow: -6px 0 16px rgba(15,23,42,.14); }
+  .dhead { display: flex; justify-content: space-between; font-size: 18px; font-weight: bold; margin-bottom: 12px; }
+  pre { font-family: "DejaVu Sans Mono", Menlo, monospace; font-size: 11.5px; line-height: 1.65; background: #f7f8fa;
+        border: 1px solid #d5dbe5; border-radius: 6px; padding: 10px; }
+  .foot { text-align: center; color: #6b7686; font-size: 13px; padding-top: 12px; }
+</style>
+</head>
+<body>
+<div id="frame">
+  <div class="app">
+    <div class="area nav"><span class="num">1</span>
+      <div class="brand">HomeAI Cloud</div>
+      <div class="sub">Smart-home monitoring</div>
+      <div class="group">Monitor</div>
+      <div class="item">Alerts</div>
+      <div class="item">Camera feeds</div>
+      <div class="item">Clip library</div>
+      <div class="item">System dashboard</div>
+      <div class="item">Activity</div>
+      <div class="group">Configure</div>
+      <div class="item">Services &amp; settings</div>
+      <div class="item">Houses &amp; rooms</div>
+      <div class="item">Alert rules</div>
+      <div class="item">Models</div>
+      <div class="item">Test classify</div>
+      <div class="group">Admin</div>
+      <div class="item">Tenants &amp; users</div>
+      <div class="item on">Records</div>
+      <div class="item">Integrity</div>
+      <div class="item">Data dictionary</div>
+    </div>
+
+    <div class="main">
+      <div class="user">
+        <div class="avatar">CS</div>
+        <div>Cloud staff<small>cloud.staff@example.com</small></div>
+      </div>
+      <h1>Records</h1>
+
+      <div class="area chips"><span class="num">2</span>
+        <span class="chip">houses</span><span class="chip">rooms</span><span class="chip">feeds</span><span class="chip">clips</span>
+        <span class="chip on">detections</span><span class="chip">alerts</span><span class="chip">activity_patterns</span>
+      </div>
+
+      <div class="area filters"><span class="num">3</span>
+        <div class="select"><span>All tenants</span><span>▾</span></div>
+        <div class="select"><span>Maple St</span><span>▾</span></div>
+        <div class="input"><b>Filter</b>field:value</div>
+        <div class="clear">✕ Clear</div>
+      </div>
+
+      <div class="area results"><span class="num">4</span>
+        <div class="note">Cloud staff: all tenants (narrow with a tenant filter).</div>
+        <table>
+          <tr><th>ID</th><th>Top label</th><th>Confidence</th><th>House</th><th>Detected</th><th></th></tr>
+          <tr><td>3f2a7c10…<span class="copy">⧉</span></td><td>glass_break</td><td>0.78</td><td>a3d9f7e2…<span class="copy">⧉</span></td><td>2026-10-24T18:40:50.123000Z</td><td><span class="view">View</span></td></tr>
+          <tr><td>8c41d902…<span class="copy">⧉</span></td><td>smoke_alarm</td><td>0.91</td><td>a3d9f7e2…<span class="copy">⧉</span></td><td>2026-10-24T18:22:07.481000Z</td><td><span class="view">View</span></td></tr>
+          <tr><td>51be0a7d…<span class="copy">⧉</span></td><td>cough</td><td>0.61</td><td>a3d9f7e2…<span class="copy">⧉</span></td><td>2026-10-24T17:58:33.902000Z</td><td><span class="view">View</span></td></tr>
+          <tr><td>d07f3b66…<span class="copy">⧉</span></td><td>speech</td><td>0.55</td><td>a3d9f7e2…<span class="copy">⧉</span></td><td>2026-10-24T16:05:14.267000Z</td><td><span class="view">View</span></td></tr>
+          <tr><td class="more" colspan="6">⋮ up to 25 rows per page</td></tr>
+        </table>
+        <div class="pager"><div>1–25 of 134</div><div><span class="btn off">Prev</span> 1 / 6 <span class="btn">Next</span></div></div>
+      </div>
+    </div>
+
+    <div class="area drawer"><span class="num">5</span>
+      <div class="dhead"><span>Record</span><span>✕</span></div>
+<pre>{
+  "media_id": "9b1e2f40-…",
+  "tenant_id": "5c0d81aa-…",
+  "house_id": "a3d9f7e2-…",
+  "room_id": "c7e1b2d3-…",
+  "model": {
+    "model_id": "e2a94c57-…",
+    "name": "yamnet",
+    "version": "1.0.0"
+  },
+  "labels": [
+    {
+      "label": "glass_break",
+      "confidence": 0.78,
+      "source_class": "Glass",
+      "start_s": 2.88,
+      "end_s": 3.84
+    }
+  ],
+  "top_label": "glass_break",
+  "top_confidence": 0.78,
+  "detected_at":
+    "2026-10-24T18:40:50.123000Z",
+  "id": "3f2a7c10-…"
+}</pre>
+    </div>
+  </div>
+  <div class="foot">Records (cloud_staff), sample values: ① navigation, ② entity buttons, ③ filters, ④ scope note, table and pager,
+    ⑤ record detail, which opens over the page.</div>
+</div>
+</body>
+</html>

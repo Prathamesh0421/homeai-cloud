@@ -1,0 +1,85 @@
+// Source of c3-class.png. C3 modules and the dependencies traced in the code.
+// Solid edge: the module imports and uses the target. Dashed edge: the target is passed in when built.
+// Node colour gives the layer, so there are no cluster boxes.
+digraph c3_modules {
+  graph [rankdir=LR, bgcolor="#f7f8fa", fontname="Helvetica", fontsize=17, nodesep=0.14, ranksep=1.6,
+         splines=true, pad=0.2, labelloc=b,
+         label="Blue: routers and processes.  Green: services, ML and jobs.  Purple: repositories.  Orange: gateways.\nSolid line: imports and uses.  Dashed line: passed in when built."];
+  node  [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=17, color="#4a5568",
+         penwidth=1.2, margin="0.14,0.05", height=0.40];
+  edge  [color="#4a5568", penwidth=1.0, arrowsize=0.7];
+
+  // routers and processes (left column)
+  {
+    rank=same;
+    node [fillcolor="#dde7f2"];
+    main        [label="main (API startup)"];
+    r_models    [label="api/models"];
+    r_inference [label="api/inference"];
+    r_media     [label="api/media_events"];
+    worker      [label="Worker"];
+    r_activity  [label="api/activity"];
+    r_integrity [label="api/integrity"];
+    r_records   [label="api/records"];
+    r_detect    [label="api/detections"];
+    r_dict      [label="api/dictionary"];
+  }
+
+  // services, ML and jobs
+  {
+    node [fillcolor="#e3eedd"];
+    deploy    [label="deployment_status\n(reads MongoDB)"];
+    registry  [label="ModelRegistry"];
+    evaluator [label="ModelEvaluator"];
+    cache     [label="ModelCache"];
+    pipeline  [label="ClassificationPipeline"];
+    yamnet    [label="YamnetRunner"];
+    mapper    [label="LabelMapper"];
+    activity  [label="activity_service"];
+    scheduler [label="scheduler"];
+    backup    [label="backup job\n(PostgreSQL, MongoDB to S3)"];
+    integrity [label="integrity_service\n(reads MongoDB)"];
+    records   [label="RecordQuery\n(MongoDB, read-only SQL)"];
+    limiter   [label="PostgresRateLimiter\n(PostgreSQL)"];
+    stats     [label="detection_stats\n(reads MongoDB)"];
+    dictsvc   [label="dictionary_service\n(reads schemas)"];
+    backlog   [label="BacklogPublisher\n(MongoDB to CloudWatch)"];
+  }
+
+  // repositories and gateways (right column)
+  {
+    rank=sink;
+    node [fillcolor="#ece1f1"];
+    mlrepo     [label="MlModelRepo\n(PostgreSQL)"];
+    mediarepo  [label="MediaEventRepo\n(MongoDB)"];
+    detrepo    [label="DetectionRepo\n(MongoDB)"];
+    actrepo    [label="ActivityRepo\n(MongoDB)"];
+    hbrepo     [label="HeartbeatRepo\n(MongoDB)"];
+    intrepo    [label="IntegrityRepo\n(PostgreSQL)"];
+    dictrepo   [label="DictionaryRepo\n(PostgreSQL)"];
+    s3      [label="S3ClipGateway\n(Amazon S3)", fillcolor="#fce8d8"];
+    handoff [label="AlertHandoffClient\n(calls C2)", fillcolor="#fce8d8"];
+  }
+
+  // routers and processes
+  main        -> backlog;
+  r_models    -> {deploy registry evaluator cache mlrepo s3};
+  r_inference -> {cache pipeline mlrepo mediarepo};
+  r_media     -> mediarepo;
+  worker      -> {cache pipeline scheduler mlrepo mediarepo hbrepo};
+  r_activity  -> actrepo;
+  r_integrity -> {integrity intrepo};
+  r_records   -> {records limiter};
+  r_detect    -> stats;
+  r_dict      -> {dictsvc dictrepo};
+
+  // services, ML and jobs
+  registry  -> {mlrepo mapper};
+  cache     -> {yamnet mapper};
+  evaluator -> {pipeline yamnet mapper};
+  evaluator -> s3 [style=dashed];
+  pipeline  -> {yamnet mapper};
+  pipeline  -> {detrepo mediarepo s3 handoff activity} [style=dashed];
+  activity  -> actrepo;
+  scheduler -> {activity integrity backup intrepo};
+}

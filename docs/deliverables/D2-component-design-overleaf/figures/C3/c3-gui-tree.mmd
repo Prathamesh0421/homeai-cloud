@@ -1,0 +1,60 @@
+---
+config:
+  theme: base
+  fontFamily: Verdana, sans-serif
+  themeVariables:
+    fontFamily: Verdana, sans-serif
+    fontSize: 16px
+    lineColor: "#4a5568"
+    primaryTextColor: "#111111"
+  flowchart:
+    curve: basis
+    nodeSpacing: 6
+    padding: 8
+    rankSpacing: 90
+    wrappingWidth: 330
+---
+%% Source of c3-gui-tree.png
+flowchart LR
+  root("C3 pages<br/>(cloud_staff)"):::root
+
+  root --> rec("Records<br/>/ops/records"):::page
+  root --> integ("Integrity<br/>/ops/integrity"):::page
+  root --> dict("Data dictionary<br/>/ops/dictionary"):::page
+  root --> models("Models<br/>/ops/models"):::page
+  root --> detail("Model detail<br/>/ops/models/{id}"):::page
+  root --> classify("Test classify<br/>/ops/classify"):::page
+  root --> activity("Activity<br/>/ops/activity"):::page
+
+  rec --> r1("Pick one of seven entities"):::fn
+  rec --> r2("Filter: tenant, house, field; Clear"):::fn
+  rec --> r3("Page through rows; copy an ID"):::fn
+  rec --> r4("View a record as JSON"):::fn
+
+  integ --> i1("Run check"):::fn
+  integ --> i2("Open a recent report"):::fn
+  integ --> i3("Read findings"):::fn
+  integ --> i4("Requeue (stuck, no detection)"):::fn
+
+  dict --> d1("Choose a version; Generate"):::fn
+  dict --> d2("Read fields: name, type, description"):::fn
+  dict --> d3("Export CSV"):::fn
+
+  models --> m1("Watch deployment tiles"):::fn
+  models --> m2("Sort and open versions"):::fn
+  models --> m3("Create a new version"):::fn
+
+  detail --> e1("Edit label map; Save or Reset"):::fn
+  detail --> e2("Evaluate"):::fn
+  detail --> e3("Activate or roll back"):::fn
+  detail --> e4("Read metrics and history"):::fn
+
+  classify --> c1("Choose a clip; Classify"):::fn
+  classify --> c2("Read labels and raw top 10"):::fn
+
+  activity --> a1("Select house and room; Load"):::fn
+  activity --> a2("Read today's hours, band and score"):::fn
+
+  classDef root fill:#dde8f6,stroke:#7393bd,stroke-width:1.5px,font-size:18px
+  classDef page fill:#deefe1,stroke:#6fa883,stroke-width:1.5px
+  classDef fn fill:#f4ead3,stroke:#c0a567,stroke-width:1.5px

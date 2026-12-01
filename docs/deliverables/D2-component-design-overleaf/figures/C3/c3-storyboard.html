@@ -1,0 +1,91 @@
+<!doctype html>
+<!-- Source of c3-storyboard.png. Eight screens a cloud_staff user works through, with sample values. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: "DejaVu Sans", Verdana, sans-serif; color: #2b3340; background: #fff; }
+  #frame { width: 1700px; padding: 20px 14px; background: #fff; }
+  h2 { font-size: 22px; color: #4a5568; margin-bottom: 22px; }
+  .row { display: flex; align-items: center; }
+  .row + h2 { margin-top: 36px; }
+  .card { width: 376px; height: 330px; border: 2px solid #4a5568; border-radius: 12px; overflow: hidden;
+          display: flex; flex-direction: column; background: #f7f8fa; }
+  .head { background: #2c5484; color: #fff; font-weight: bold; font-size: 18px; padding: 12px 14px; }
+  .body { flex: 1; padding: 14px; display: flex; flex-direction: column; gap: 9px; }
+  .field { background: #fff; border: 1px solid #9aa5b5; border-radius: 6px; padding: 9px 10px; font-size: 15px; }
+  .btn { display: inline-block; border: 1px solid #9aa5b5; border-radius: 5px; padding: 1px 8px; background: #fff; }
+  .btn.p { background: #2c5484; border-color: #2c5484; color: #fff; }
+  .cap { background: #fff; border-top: 1px solid #d5dbe5; padding: 12px 14px; font-size: 15px; line-height: 1.35; height: 70px; }
+  .arrow { width: 54px; text-align: center; font-size: 30px; color: #4a5568; font-weight: bold; }
+  .foot { font-size: 14px; color: #6b7686; text-align: center; padding-top: 18px; }
+</style>
+</head>
+<body>
+<div id="frame">
+  <h2>Path A: cloud staff change the model</h2>
+  <div class="row">
+    <div class="card"><div class="head">1 · Models</div><div class="body">
+      <div class="field">Active model 1.0.0 · Live workers 1</div>
+      <div class="field"><span class="btn p">New version</span></div>
+      <div class="field">Version: 1.1.0</div>
+      <div class="field"><span class="btn">Cancel</span> <span class="btn p">Create</span></div>
+    </div><div class="cap">Staff create a version. Its detail page opens.</div></div>
+    <div class="arrow">➜</div>
+    <div class="card"><div class="head">2 · Model detail: label map</div><div class="body">
+      <div class="field">yamnet 1.1.0 · Registered</div>
+      <div class="field">Glass break: source classes</div>
+      <div class="field">Minimum confidence 0.55 · max</div>
+      <div class="field"><span class="btn">Reset</span> <span class="btn p">Save label map</span></div>
+    </div><div class="cap">Staff change a threshold and save it.</div></div>
+    <div class="arrow">➜</div>
+    <div class="card"><div class="head">3 · Model detail: activate</div><div class="body">
+      <div class="field"><span class="btn">Evaluate</span> → Evaluated</div>
+      <div class="field">Accuracy · Macro F1 · P95 latency</div>
+      <div class="field"><span class="btn p">Activate</span></div>
+      <div class="field">Activate this model? <span class="btn p">Activate</span></div>
+    </div><div class="cap">Staff evaluate, then activate and confirm.</div></div>
+    <div class="arrow">➜</div>
+    <div class="card"><div class="head">4 · Test classify</div><div class="body">
+      <div class="field"><span class="btn">Choose file</span></div>
+      <div class="field"><span class="btn p">Classify</span></div>
+      <div class="field">Top label · Confidence · Duration · Latency</div>
+      <div class="field">Home labels · Raw YAMNet top 10</div>
+    </div><div class="cap">Staff try a clip on the active model. Nothing is stored.</div></div>
+  </div>
+
+  <h2>Path B: cloud staff check the data</h2>
+  <div class="row">
+    <div class="card"><div class="head">5 · Records</div><div class="body">
+      <div class="field"><span class="btn p">detections</span></div>
+      <div class="field">All tenants ▾ · Maple St ▾</div>
+      <div class="field">1–25 of 134 · Prev 1 / 6 Next</div>
+      <div class="field"><span class="btn">View</span> → record as JSON</div>
+    </div><div class="cap">Staff filter detections and open one record.</div></div>
+    <div class="arrow">➜</div>
+    <div class="card"><div class="head">6 · Activity</div><div class="body">
+      <div class="field">Maple St ▾ · Kitchen ▾</div>
+      <div class="field"><span class="btn p">Load</span></div>
+      <div class="field">Detections per hour (UTC)</div>
+      <div class="field">Normal · anomaly score 12%</div>
+    </div><div class="cap">Staff read today's activity for a house.</div></div>
+    <div class="arrow">➜</div>
+    <div class="card"><div class="head">7 · Integrity</div><div class="body">
+      <div class="field"><span class="btn p">Run check</span></div>
+      <div class="field">Check complete · 1 finding(s)</div>
+      <div class="field">Medium · Stuck processing · clip ID</div>
+      <div class="field"><span class="btn">Requeue</span></div>
+    </div><div class="cap">Staff read findings. Requeue works only if the clip has failed.</div></div>
+    <div class="arrow">➜</div>
+    <div class="card"><div class="head">8 · Data dictionary</div><div class="body">
+      <div class="field">Latest ▾ <span class="btn p">Generate</span></div>
+      <div class="field">ai_detections · mongo</div>
+      <div class="field">top_label · string · description</div>
+      <div class="field"><span class="btn">Export CSV</span></div>
+    </div><div class="cap">Staff read the schema and export it.</div></div>
+  </div>
+  <div class="foot">Sample values.</div>
+</div>
+</body>
+</html>

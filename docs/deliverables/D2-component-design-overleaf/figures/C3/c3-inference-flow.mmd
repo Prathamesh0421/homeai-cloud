@@ -1,0 +1,62 @@
+---
+config:
+  theme: base
+  fontFamily: Verdana, sans-serif
+  themeVariables:
+    fontFamily: Verdana, sans-serif
+    fontSize: 16px
+    lineColor: "#4a5568"
+    primaryTextColor: "#111111"
+    edgeLabelBackground: "#f7f8fa"
+    clusterBkg: "#f7f8fa"
+    clusterBorder: "#9aa5b5"
+  flowchart:
+    curve: basis
+    nodeSpacing: 24
+    rankSpacing: 26
+    wrappingWidth: 420
+---
+%% Source of c3-inference-flow.png
+flowchart TB
+  claim["Claim (atomic) the oldest clip that is queued,<br/>or processing and claimed over 120 s ago:<br/>set processing, attempts + 1"]:::claim
+  got{"Claimed?"}:::decide
+  wait(["Wait 2 s,<br/>claim again"]):::idle
+
+  claim --> got
+  got -- no --> wait
+
+  subgraph work [" "]
+    direction TB
+    stored{"Already<br/>stored?"}:::decide
+    classify["Read clip from S3, decode,<br/>run YAMNet, apply label map"]:::step
+    save["Store the detection"]:::good
+    reuse["Use the stored<br/>detection"]:::claim
+    roll["Roll up the hourly activity count"]:::good
+    hand["Hand off to C2. Retry on connection<br/>error, timeout, 502, 503, 504<br/>after 2, 4, 8 s"]:::step
+    mark["One write: status analyzed,<br/>detection_id, handoff_status"]:::good
+
+    stored -- no --> classify --> save --> roll
+    stored -- yes --> reuse --> roll
+    roll --> hand
+    hand -- "200 or 201:<br/>done" --> mark
+    hand -- "else pending,<br/>not re-sent;<br/>the integrity<br/>check reports it" --> mark
+  end
+
+  got -- yes --> stored
+
+  work -. "any error" .-> tries{"attempts<br/>< 3?"}:::decide
+  tries -- yes --> queued["status queued<br/>(retry)"]:::bad
+  tries -- no --> failed["status failed<br/>(requeue by<br/>operator)"]:::bad
+
+  mark --> next(["Claim the next clip<br/>without waiting"]):::start
+  queued --> next
+  failed --> next
+
+  classDef start fill:#d9ead7,stroke:#4a5568,stroke-width:1.5px
+  classDef claim fill:#e9e3f1,stroke:#4a5568,stroke-width:1.5px
+  classDef decide fill:#fdf0d0,stroke:#4a5568,stroke-width:1.5px
+  classDef step fill:#dde7f2,stroke:#4a5568,stroke-width:1.5px
+  classDef good fill:#e3eedd,stroke:#4a5568,stroke-width:1.5px
+  classDef bad fill:#f5d9dc,stroke:#4a5568,stroke-width:1.5px
+  classDef warn fill:#fbecd6,stroke:#4a5568,stroke-width:1.5px
+  classDef idle fill:#eeeeee,stroke:#4a5568,stroke-width:1.5px

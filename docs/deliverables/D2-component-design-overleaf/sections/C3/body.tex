@@ -8,22 +8,24 @@
 C3 System Database Management is the data and intelligence core of HomeAI Cloud. It carries four
 responsibilities. It runs the AI inference sub-service that turns each uploaded clip into a ranked set of
 home sound labels using the pre-trained YAMNet model. It maintains the versioned data dictionary for the whole
-platform schema. It provides paginated, permission-scoped record browsing over every entity, plus cross-store
-integrity validation and a demo-data seed and backup job. It computes each house's hourly activity pattern and
+platform schema. It provides paginated, permission-scoped record browsing over every entity, plus integrity
+validation of clip, detection and activity data and a backup job. The default model comes from a C3 migration, and the
+platform seed script fills the other components' demo data. C3 computes each house's hourly activity pattern and
 an anomaly score against the learned baseline.
 
 C3 owns steps 3 and 4 of the clip-to-alert flow. It picks up a clip that C1 has left in \texttt{media\_events}
-with status \texttt{queued}, classifies it, stores the detection, sets the clip to \texttt{analyzed}, and hands off
-to C2 by calling \texttt{POST /alerts/evaluate}. Classification is audio only: a video clip is classified on its
-audio track; there is no visual model.
+with status \texttt{queued}, classifies it, stores the detection, hands off to C2 by calling
+\texttt{POST /alerts/evaluate}, and sets the clip to \texttt{analyzed}. Classification is audio only: a video clip is classified on its
+audio track; there is no visual model. C3 also manages model versions: staff create, evaluate, activate and roll back
+versions.
 
 \subsection{Objectives}
 \begin{enumerate}
 \item Classify every uploaded clip and persist a ranked, auditable detection with its model version.
 \item Resolve the 521 YAMNet classes to seven home labels with per-label thresholds and a frame-combine rule (the label map, Section~\ref{sec:c3-tbd1}).
-\item Keep the pipeline idempotent and crash-safe: each clip is claimed by one worker, retried at most three times, and never lost.
+\item Keep the pipeline idempotent and crash-safe: each claim is atomic, a clip that fails on its third or later attempt is set to \texttt{failed}, and a clip left by a stopped worker is claimed again after 120 s.
 \item Give staff one safe, scoped, paginated way to read any platform record, and publish a versioned data dictionary.
-\item Detect cross-store integrity faults (orphans, stuck clips, failed handoffs) before they reach a dashboard.
+\item Report integrity faults in clip, detection and activity data, such as orphan detections, stuck clips and pending handoffs.
 \item Roll detections up into hourly activity patterns per room with an anomaly score.
 \end{enumerate}
 
@@ -39,14 +41,14 @@ audio track; there is no visual model.
 \textbf{In C3} & \textbf{Out of C3 (owner)} \\
 \midrule
 \endhead
-AI inference sub-service (worker, YAMNet runner, label mapper) & Clip upload and \texttt{media\_events} creation (C1) \\
-\texttt{ml\_models}, \texttt{integrity\_reports}, \texttt{data\_dictionary\_versions} (PostgreSQL) & Alert rules, evaluation and the alert status machine (C2) \\
-\texttt{ai\_detections}, \texttt{activity\_patterns} (MongoDB) & Authentication, token issue, dashboards (C4) \\
-Data dictionary, record browsing, integrity validation, seed and backup & Writes to any other component's data (C3 reads them read-only) \\
+AI inference sub-service (worker, YAMNet runner, label mapper, model versions, test classification) & Clip upload and \texttt{media\_events} creation (C1) \\
+\texttt{ml\_models}, \texttt{model\_evaluations}, \texttt{integrity\_reports}, \texttt{data\_dictionary\_versions}, \texttt{rate\_limit\_hits} (PostgreSQL) & Alert rules, evaluation and the alert status machine (C2) \\
+\texttt{ai\_detections}, \texttt{activity\_patterns}, \texttt{worker\_heartbeats} (MongoDB) & Authentication, token issue, dashboards (C4) \\
+Data dictionary, record browsing, integrity validation, default model migration and backup & Writes to any other component's data (C3 reads them read-only) \\
 \bottomrule
 \end{longtable}
 \textbf{Assumption.} C3 writes only the processing fields of C1's \texttt{media\_events}
-(\texttt{status}, \texttt{attempts}, \texttt{claimed\_at}, \texttt{error}, \texttt{detection\_id}, \texttt{handoff\_status}).
+(\texttt{status}, \texttt{attempts}, \texttt{claimed\_at}, \texttt{worker\_id}, \texttt{error}, \texttt{detection\_id}, \texttt{handoff\_status}).
 
 \subsection{Usage}
 \begin{longtable}{L{3.0cm}L{4.0cm}L{7.8cm}}
@@ -61,10 +63,10 @@ Data dictionary, record browsing, integrity validation, seed and backup & Writes
 \midrule
 \endhead
 Inference worker (system) & MongoDB claim loop & Classifies every queued clip, no login \\
-\texttt{cloud\_staff} & Database Records page $\rightarrow$ C3 REST & Browse records, run integrity checks, export the dictionary, re-classify or requeue clips \\
-\texttt{iot\_staff}, \texttt{house\_owner} & C3 REST through C4 pages & Scoped reads of their own detections and activity patterns \\
-C4 dashboard (service) & \texttt{GET /records}, service JWT & Detection counts for statistics \\
-Operator & Deployment tooling & Seed demo data, run and verify backups \\
+\texttt{cloud\_staff} & C3 pages $\rightarrow$ C3 REST & Manage model versions, test classification, browse records, run integrity checks, export the dictionary, view activity; re-classify and requeue clips through the API \\
+\texttt{iot\_staff}, \texttt{house\_owner} & C3 REST & Scoped record reads; \texttt{house\_owner} also reads activity patterns and detection statistics \\
+C4 dashboard (service) & \texttt{GET /detections/stats}, service JWT & Detection counts for statistics \\
+Operator & Deployment tooling & Run the platform seed script; run and restore backups \\
 \bottomrule
 \end{longtable}
 
@@ -108,11 +110,13 @@ F-02 & Classify clip & claimed clip & Detection & Post: ranked labels, \texttt{t
 F-03 & Hand off to C2 & detection & C2 decision & Post: \texttt{handoff\_status} \texttt{done} or \texttt{pending} \\
 F-04 & Re-classify on demand & \texttt{media\_id}, \texttt{force} & Detection & Pre: \texttt{cloud\_staff}; 409 if already analysed and not forced \\
 F-05 & Browse records & entity, filters, page & Page of rows & Post: tenant/house scope always applied \\
-F-06 & Data dictionary & entity?, version? & Dictionary document & Post: read-only; versions immutable \\
-F-07 & Integrity check & scope & Report id (202), findings & Async; one running check per tenant \\
+F-06 & Data dictionary & version?, format? & Dictionary document & Post: read-only; versions immutable \\
+F-07 & Integrity check & \texttt{tenant\_id}? & Report id (202), findings & Async; one running check per named tenant \\
 F-08 & Requeue clip & \texttt{media\_id} & MediaEvent \texttt{queued} & Pre: status \texttt{failed}; attempts reset \\
-F-09 & Activity pattern & house, room, date & hours[24], anomaly score & Post: updated per detection \\
-F-10 & Seed / backup & operator job & seed data; snapshot & Seed idempotent; daily backups kept 14 days \\
+F-09 & Activity pattern & house, room, date & hours[24], anomaly score & Post: counts updated per detection; score set by the nightly job \\
+F-10 & Model seed / backup & database migration; nightly job or on demand & default model; backup files & Seed applied once per database; daily backups kept 14 days \\
+F-11 & Manage model versions & version, label map & Model version & Pre: \texttt{cloud\_staff}; activation needs an evaluated or retired version \\
+F-12 & Test classification & uploaded clip, \texttt{model\_id}? & Labels and raw top 10 & Pre: \texttt{cloud\_staff} or \texttt{iot\_staff}; nothing is stored \\
 \bottomrule
 \end{longtable}
 
@@ -120,10 +124,10 @@ F-10 & Seed / backup & operator job & seed data; snapshot & Seed idempotent; dai
 \section{Component Application Interface Design and Analysis}
 
 \subsection{API conventions}
-Paths are relative to \texttt{https://<host>/api/v1}; JSON over HTTPS with a C4-issued bearer JWT. Success bodies
+Paths are relative to \texttt{<host>/api/v1}; JSON over HTTP with a C4-issued bearer JWT. Success bodies
 are \texttt{\{"data": ..., "meta": \{"page", "page\_size", "total"\}\}} and errors \texttt{\{"error": \{"code", "message", "details"\}\}}.
 Keys are UUID strings in every store, so the same identifier joins PostgreSQL and MongoDB (\texttt{media\_id},
-\texttt{detection\_id}). Long-running work returns \texttt{202 Accepted} with a resource id. The OpenAPI contract is frozen at Deliverable~\#2.
+\texttt{detection\_id}). Long-running work returns \texttt{202 Accepted} with a resource id. The OpenAPI contract was frozen at Deliverable~\#2; later endpoints are additions to it.
 
 \subsection{API catalogue}
 \begin{longtable}{L{1.2cm}L{4.8cm}L{3.0cm}L{1.2cm}L{4.4cm}}
@@ -138,15 +142,28 @@ Keys are UUID strings in every store, so the same identifier joins PostgreSQL an
 \midrule
 \endhead
 POST & \texttt{/inference/classify} & cloud\_staff & 200 & Re-run classification of one clip \\
+POST & \texttt{/inference/test} & cloud\_staff, iot\_staff & 200 & Classify an uploaded clip; nothing is stored \\
 POST & \texttt{/media-events/\{media\_id\}/requeue} & cloud\_staff & 200 & Put a \texttt{failed} clip back in the queue \\
-GET & \texttt{/models/active} & staff & 200 & Active model and label map version \\
-GET & \texttt{/records/\{entity\}} & role-scoped & 200 & Browse an entity (Table~\ref{tab:c3-scope-dt}) \\
-GET & \texttt{/records/\{entity\}/\{id\}} & role-scoped & 200 & One record \\
-GET & \texttt{/data-dictionary} & cloud\_staff & 200 & Current dictionary (optional \texttt{entity}, \texttt{version}) \\
+GET & \texttt{/models} & cloud\_staff & 200 & List model versions \\
+POST & \texttt{/models} & cloud\_staff & 201 & Create a model version \\
+GET & \texttt{/models/active} & cloud\_staff, iot\_staff & 200 & Active model and label map \\
+GET & \texttt{/models/classes} & cloud\_staff & 200 & YAMNet class names \\
+GET & \texttt{/models/deployment} & cloud\_staff & 200 & Active model, workers and queue \\
+GET & \texttt{/models/\{model\_id\}} & cloud\_staff & 200 & One model with its evaluations \\
+PUT & \texttt{/models/\{model\_id\}/label-map} & cloud\_staff & 200 & Edit the label map of a version that is not active \\
+POST & \texttt{/models/\{model\_id\}/evaluate} & cloud\_staff & 200 & Evaluate a version on a clip set \\
+POST & \texttt{/models/\{model\_id\}/activate} & cloud\_staff & 200 & Make a version active \\
+POST & \texttt{/models/\{model\_id\}/retire} & cloud\_staff & 200 & Retire a version that is not active \\
+GET & \texttt{/records/\{entity\}} & house\_owner, iot\_staff, cloud\_staff, \texttt{records:read} & 200 & Browse an entity (Table~\ref{tab:c3-scope-dt}) \\
+GET & \texttt{/records/\{entity\}/\{id\}} & house\_owner, iot\_staff, cloud\_staff, \texttt{records:read} & 200 & One record \\
+GET & \texttt{/detections/stats} & house\_owner, cloud\_staff, \texttt{records:read} & 200 & Detection counts by label, day or house \\
+GET & \texttt{/activity-patterns} & house\_owner, cloud\_staff, \texttt{records:read} & 200 & \texttt{house\_id}, \texttt{room\_id?}, \texttt{date} or \texttt{days} \\
+GET & \texttt{/data-dictionary} & cloud\_staff & 200 & Dictionary (optional \texttt{version}, \texttt{format=csv}) \\
+POST & \texttt{/data-dictionary} & cloud\_staff & 201 & Publish a dictionary version \\
 GET & \texttt{/data-dictionary/versions} & cloud\_staff & 200 & Dictionary version list \\
 POST & \texttt{/integrity-checks} & cloud\_staff & 202 & Start a check, returns \texttt{report\_id} \\
+GET & \texttt{/integrity-reports} & cloud\_staff & 200 & Recent reports \\
 GET & \texttt{/integrity-reports/\{report\_id\}} & cloud\_staff & 200 & Status and findings \\
-GET & \texttt{/activity-patterns} & owner, staff & 200 & \texttt{house\_id}, \texttt{room\_id?}, \texttt{date} \\
 \bottomrule
 \end{longtable}
 
@@ -164,21 +181,24 @@ Re-runs classification of one clip synchronously and persists the detection. The
 \textbf{Parameter} & \textbf{In} & \textbf{Type} & \textbf{Req.} & \textbf{Description} \\
 \midrule
 \endhead
-\texttt{media\_id} & body & uuid & yes & Clip in \texttt{media\_events}, in the caller's scope \\
+\texttt{media\_id} & body & uuid & yes & Clip in \texttt{media\_events} \\
 \texttt{force} & body & bool & no & Replace an existing detection (default false) \\
 \bottomrule
 \end{longtable}
 \begin{Shaded}
 \begin{Code}
 POST /api/v1/inference/classify { "media_id": "9b1e2f40-...", "force": true }
-200 OK { "data": { "detection_id": "3f2a7c10-...", "media_id": "9b1e2f40-...", "house_id": "a3d9f7e2-...",
+200 OK { "data": { "detection_id": "3f2a7c10-...", "media_id": "9b1e2f40-...",
                    "top_label": "glass_break", "top_confidence": 0.78,
-                   "labels": [ {"label":"glass_break","confidence":0.78}, {"label":"speech","confidence":0.33} ],
-                   "model": {"name":"yamnet","version":"1.0.0"}, "alert_decision": "alert" } }
+                   "labels": [ {"label":"glass_break","confidence":0.78,"source_class":"Glass",
+                                "start_s":2.88,"end_s":3.84} ],
+                   "handoff_status": "done" } }
 \end{Code}
 \end{Shaded}
-\noindent Errors: \texttt{404 not\_found}, \texttt{409 already\_analyzed} (and \texttt{force} false), \texttt{422 unreadable\_clip},
-\texttt{503 dependency\_unavailable}.
+\noindent Errors: \texttt{404 not\_found} (no active model or unknown clip), \texttt{409 already\_analyzed} (and
+\texttt{force} false), \texttt{422 unreadable\_clip}, \texttt{503 dependency\_unavailable} (MongoDB not configured)
+and \texttt{500 internal\_error} (an unexpected failure, such as a stored object that cannot be read). A failed handoff
+still returns \texttt{200}, with \texttt{handoff\_status} \texttt{pending}.
 
 \subsection{Web service API: GET /records/\{entity\}}
 Paginated, permission-scoped browsing. \texttt{entity} is one of \texttt{houses}, \texttt{rooms}, \texttt{feeds},
@@ -196,8 +216,8 @@ before any query runs (Table~\ref{tab:c3-scope-dt}).
 \midrule
 \endhead
 \texttt{entity} & path & string & yes & Entity name (404 \texttt{unknown\_entity} otherwise) \\
-\texttt{house\_id} & query & uuid & no & One house in scope (403 otherwise) \\
-\texttt{from}, \texttt{to} & query & date-time & no & Window on the entity's timestamp; max 366 days \\
+\texttt{house\_id} & query & uuid & no & One house; a house outside the caller's scope gives an empty list \\
+\texttt{from}, \texttt{to} & query & date-time & no & Time window for houses, rooms, feeds, clips, detections and alerts (\texttt{from} inclusive, \texttt{to} exclusive) \\
 \texttt{filter} & query & string & no & Field equality, e.g. \texttt{top\_label:glass\_break} (whitelisted fields only) \\
 \texttt{page}, \texttt{page\_size} & query & int & no & Default 1 and 25; max 100 \\
 \bottomrule
@@ -205,19 +225,28 @@ before any query runs (Table~\ref{tab:c3-scope-dt}).
 \begin{Shaded}
 \begin{Code}
 GET /api/v1/records/detections?house_id=a3d9f7e2-...&from=2026-10-20T00:00:00Z&page=1&page_size=25
-200 OK { "data": [ {"detection_id":"3f2a7c10-...","media_id":"9b1e2f40-...","top_label":"glass_break",
+200 OK { "data": [ {"id":"3f2a7c10-...","media_id":"9b1e2f40-...","top_label":"glass_break",
                     "top_confidence":0.78,"detected_at":"2026-10-24T18:40:50Z"} ],
          "meta": { "page": 1, "page_size": 25, "total": 134 } }
 \end{Code}
 \end{Shaded}
 
 \subsection{Data dictionary, integrity and activity APIs}
-\texttt{POST /integrity-checks} takes \texttt{\{scope: "tenant" | "house", house\_id?\}}, creates a report with status
-\texttt{running} and returns \texttt{202 \{report\_id\}}; a second request while one is running returns
-\texttt{409 check\_running}. \texttt{GET /integrity-reports/\{id\}} returns \texttt{status} (\texttt{running},
-\texttt{done}, \texttt{failed}) and \texttt{findings[]} of \texttt{\{type, entity, id, severity\}}.
-\texttt{GET /activity-patterns} returns \texttt{hours[24]}, \texttt{baseline[24]} and \texttt{anomaly\_score} for a
-house, room and date. Seed and backup are operator jobs run by deployment tooling, not public endpoints.
+\texttt{POST /integrity-checks} takes an optional \texttt{tenant\_id} query parameter, creates a report with status
+\texttt{running} and returns \texttt{202 \{report\_id, status\}}. A second check for the same tenant while one is
+running returns \texttt{409 check\_running}. Checks across all tenants can run at the same time.
+\texttt{GET /integrity-reports} lists the 20 most recent reports. \texttt{GET /integrity-reports/\{report\_id\}}
+returns \texttt{status} (\texttt{running}, \texttt{done}, \texttt{failed}), the scope, the start and finish times and
+\texttt{findings[]} of \texttt{\{kind, severity, entity\_id, detail\}}.
+
+\texttt{GET /activity-patterns} takes \texttt{house\_id}, an optional \texttt{room\_id}, and a \texttt{date} or a number
+of trailing \texttt{days} (1 to 31). It returns one entry per room and day: \texttt{hours[24]},
+\texttt{baseline\_mean}, \texttt{baseline\_std}, \texttt{anomaly\_score}, \texttt{band} and \texttt{last\_activity\_at}.
+
+\texttt{POST /data-dictionary} publishes a new version, either generated from the live schemas
+(\texttt{\{version, generate: true\}}) or supplied as a document; an existing version returns
+\texttt{409 version\_exists}. The default model is seeded by a database migration. The backup job runs nightly and on
+demand. Neither is a public endpoint.
 
 \subsection{Outbound API: C3 $\rightarrow$ C2 POST /alerts/evaluate}
 After storing a detection, C3 calls C2 with a service JWT (scope \texttt{alerts:evaluate}, issued by C4) and this body,
@@ -226,13 +255,15 @@ which matches C2's contract exactly:
 \begin{Code}
 { "detection_id": "3f2a7c10-...", "media_id": "9b1e2f40-...", "house_id": "a3d9f7e2-...", "room_id": "c7e1b2d3-...",
   "top_label": "glass_break", "top_confidence": 0.78,
-  "labels": [ {"label":"glass_break","confidence":0.78}, {"label":"speech","confidence":0.33} ],
+  "labels": [ {"label":"glass_break","confidence":0.78} ],
   "detected_at": "2026-10-24T18:40:50Z" }
 \end{Code}
 \end{Shaded}
-\noindent C2 replies \texttt{201} (alert) or \texttt{200} (no alert, or duplicate). On \texttt{5xx} or timeout C3 retries
-three times (2, 4, 8 s), then marks \texttt{handoff\_status = pending}; the integrity job re-sends pending handoffs.
-C2 is idempotent on \texttt{detection\_id}, so a re-send can never create a second alert.
+\noindent C2 replies \texttt{201} (alert) or \texttt{200} (no alert, or duplicate). On a connection error, a timeout or
+\texttt{502}, \texttt{503} or \texttt{504}, C3 retries three times (2, 4, 8 s). If the handoff still fails, or C2 returns
+any other error status, C3 marks \texttt{handoff\_status = pending}. A failed handoff stays pending and the integrity
+check reports it. C2 is idempotent on \texttt{detection\_id}, so sending a detection again never creates a second
+alert.
 
 \subsection{Error model}
 \begin{longtable}{L{1.3cm}L{4.2cm}L{9.2cm}}
@@ -246,12 +277,14 @@ C2 is idempotent on \texttt{detection\_id}, so a re-send can never create a seco
 \textbf{HTTP} & \textbf{code} & \textbf{When} \\
 \midrule
 \endhead
-401 / 403 & \texttt{unauthorized} / \texttt{forbidden} & Token invalid; entity or house outside scope \\
-404 & \texttt{not\_found}, \texttt{unknown\_entity} & Unknown clip, report, version or entity \\
-409 & \texttt{already\_analyzed}, \texttt{check\_running}, \texttt{not\_failed} & State rule broken \\
-422 & \texttt{validation\_error}, \texttt{unreadable\_clip} & Bad filter, page or window; clip cannot be decoded \\
+401 / 403 & \texttt{unauthorized} / \texttt{forbidden} & Token invalid; role or service scope not allowed (for example \texttt{iot\_staff} reading alerts) \\
+404 & \texttt{not\_found}, \texttt{unknown\_entity} & Unknown clip, report, version or entity; record outside the caller's scope \\
+409 & \texttt{already\_analyzed}, \texttt{check\_running}, \texttt{not\_failed}, \texttt{model\_active}, \texttt{invalid\_state}, \texttt{version\_exists} & State rule broken \\
+413 & \texttt{payload\_too\_large} & Test classification clip over 20 MB \\
+422 & \texttt{validation\_error}, \texttt{unreadable\_clip} & Bad filter, page or value; unknown YAMNet class; model not ready for activation; clip cannot be decoded \\
 429 & \texttt{rate\_limited} & More than 60 record queries per minute per user \\
-503 & \texttt{dependency\_unavailable} & S3, a store or C2 unreachable \\
+500 & \texttt{internal\_error} & Unexpected failure, such as a stored object that cannot be read \\
+503 & \texttt{dependency\_unavailable} & MongoDB or the read-only database connection is not configured \\
 \bottomrule
 \end{longtable}
 
@@ -267,14 +300,16 @@ C2 is idempotent on \texttt{detection\_id}, so a re-send can never create a seco
 \textbf{Interface} & \textbf{Protocol / port} & \textbf{Auth} & \textbf{Data exchanged (sync / async)} \\
 \midrule
 \endhead
-Worker $\rightarrow$ MongoDB \texttt{media\_events} & TCP 27017 & Per-service user & Atomic claim \texttt{queued}$\rightarrow$\texttt{processing}; status updates (async) \\
+Worker $\rightarrow$ MongoDB \texttt{media\_events} & MongoDB Atlas over \texttt{mongodb+srv} on AWS; TCP 27017 locally & \texttt{c3\_app} user & Atomic claim \texttt{queued}$\rightarrow$\texttt{processing}; status updates (async) \\
 Worker $\rightarrow$ Amazon S3 & HTTPS 443 & IAM instance role & Read clip bytes by key, read-only (sync) \\
 Worker $\rightarrow$ YAMNet runner & In-process & n/a & 16 kHz mono PCM in, per-frame 521-class scores out (sync) \\
-C3 $\rightarrow$ MongoDB (own) & TCP 27017 & Per-service user & Insert \texttt{ai\_detections}; upsert \texttt{activity\_patterns} \\
-C3 $\rightarrow$ PostgreSQL (own) & TCP 5432 & Secrets Manager & \texttt{ml\_models} (cached 5 min), reports, dictionary versions \\
-C3 $\rightarrow$ C2 \texttt{/alerts/evaluate} & HTTPS 443, internal & Service JWT & Detection handoff (async to the clip, sync call) \\
-C3 $\rightarrow$ C1/C2/C4 stores & TCP, read-only users & Secrets Manager & Record browsing and integrity checks; never writes \\
-C4 $\rightarrow$ C3 \texttt{/records} & HTTPS 443 & Service JWT & Detection counts for dashboards (inbound) \\
+C3 $\rightarrow$ MongoDB (own) & As above & \texttt{c3\_app} user & Upsert \texttt{ai\_detections}, \texttt{activity\_patterns} and \texttt{worker\_heartbeats} \\
+C3 $\rightarrow$ PostgreSQL (own) & TCP 5432 & Secrets Manager & \texttt{ml\_models} (the worker checks the active model every 10 s; the API reads it on each inference request), evaluations, reports, dictionary versions, rate-limit counters \\
+C3 $\rightarrow$ C2 \texttt{/alerts/evaluate} & HTTP; through the load balancer on AWS & Service JWT & Detection handoff (async to the clip, sync call) \\
+C3 $\rightarrow$ C4 & HTTP & Client secret (token) & Service token and token signing keys (sync) \\
+C3 $\rightarrow$ C1/C2/C4 stores & TCP, read-only users & Secrets Manager & Record browsing and data dictionary; never writes \\
+C3 API $\rightarrow$ Amazon CloudWatch & HTTPS 443 & IAM instance role & Queue backlog metrics (async) \\
+C4 $\rightarrow$ C3 \texttt{/detections/stats} & HTTP & Service JWT & Detection counts for dashboards (inbound) \\
 \bottomrule
 \end{longtable}
 
@@ -290,11 +325,12 @@ C4 $\rightarrow$ C3 \texttt{/records} & HTTPS 443 & Service JWT & Detection coun
 \textbf{Concern} & \textbf{Decision and rationale} \\
 \midrule
 \endhead
-Crash safety & The claim is one atomic \texttt{findOneAndUpdate}; a clip in \texttt{processing} longer than 120 s is reclaimable; after 3 attempts it is \texttt{failed} and visible in the integrity report. \\
+Crash safety & The claim is one atomic \texttt{findOneAndUpdate}. A clip that fails on its third or later attempt is \texttt{failed} and shows in the clip records and in the failed count of the deployment panel. A clip in \texttt{processing} for more than 120 s is claimed again, however many attempts it has had. \\
 Idempotency & One detection per \texttt{media\_id} (unique index); \texttt{force} replaces it; C2 de-duplicates on \texttt{detection\_id}. \\
 Safe reads & One generic read endpoint with a whitelist of entities and fields, mandatory scope filter, paging and rate limit; no raw queries reach a database. \\
+Shared rate limit & Record reads are limited to 60 per minute per caller. All API copies count in \texttt{rate\_limit\_hits} in fixed 60 s windows. A refused call gets \texttt{429} with \texttt{Retry-After}. If the counter cannot be reached, the call is allowed. \\
 Evolvability & The label map is data in \texttt{ml\_models.label\_map}; a threshold change is a data edit and a new model version, not a redeploy. \\
-Performance & Worker scales horizontally (claims are atomic); target p95 clip-to-handoff $<$ 5 s, measured in D3 (TBD-3). \\
+Performance & Workers can be added because claims are atomic. Target: p95 clip-to-handoff $<$ 5 s. Local runs on one laptop, 100 clips at 2 per second, one run each: p95 2187 ms with 1 worker and 2264 ms with 2. AWS: p95 4752 ms from 5 clips, one worker, one run; handoff times were checked every 2 s, so this is approximate. On AWS, with the worker stopped and 40 clips queued, the worker group's desired size went from 1 to 2 on the \texttt{BacklogPerWorker} metric (target 5) and a second instance launched. \\
 \bottomrule
 \end{longtable}
 
@@ -302,15 +338,15 @@ Performance & Worker scales horizontally (claims are atomic); target p95 clip-to
 \section{Component Function Design, Data and DB Design, and Behavior Analysis}
 
 \subsection{Class design}
-Figure~\ref{fig:c3-class}: controllers delegate to services; the \texttt{InferenceWorker} and the
-\texttt{InferenceController} share one \texttt{ClassificationPipeline}; \texttt{LabelMapper} applies the label map;
-\texttt{AlertHandoffClient} calls C2; repositories wrap the two stores; \texttt{StoreReaders} give read-only access to
-other components' data.
+Figure~\ref{fig:c3-class}: API routers call services or repositories; the \texttt{Worker} and
+\texttt{POST /inference/classify} share one \texttt{ClassificationPipeline}; \texttt{LabelMapper} applies the label map;
+\texttt{AlertHandoffClient} calls C2; repositories wrap reads and writes on the two stores, and some services also use a
+store directly; \texttt{RecordQuery} reads other components' data without writing to it.
 
 \begin{landscape}
 \centering
 \includegraphics[width=\linewidth,height=0.86\textheight,keepaspectratio]{figures/C3/c3-class}
-\captionof{figure}{C3 internal class diagram: controllers, worker and services, repositories, gateways and domain models}\label{fig:c3-class}
+\captionof{figure}{C3 module diagram: routers and processes, services and jobs, repositories and gateways}\label{fig:c3-class}
 \end{landscape}
 
 \begin{longtable}{L{3.6cm}L{1.9cm}L{5.8cm}L{3.5cm}}
@@ -324,22 +360,28 @@ other components' data.
 \textbf{Class} & \textbf{Type} & \textbf{Responsibility} & \textbf{Uses} \\
 \midrule
 \endhead
-\texttt{InferenceWorker} & worker & Poll, claim, call pipeline, handle failure and retries & \texttt{MediaEventRepository}, pipeline \\
-\texttt{ClassificationPipeline} & service & S3 read, decode, infer, label map, store, rollup, handoff & runner, mapper, repositories, handoff client \\
-\texttt{YamnetModelRunner} & service & Load model, infer 521 classes per 0.96 s frame & TensorFlow model file \\
+\texttt{Worker} & worker & Claim, call the pipeline, handle failures, write heartbeats, reload the model & \texttt{MediaEventRepo}, \texttt{HeartbeatRepo}, \texttt{ModelCache}, pipeline \\
+\texttt{Classification\allowbreak Pipeline} & service & S3 read, decode, infer, label map, store, rollup, handoff, mark analysed & runner, mapper, repositories, handoff client \\
+\texttt{YamnetRunner} & service & Load YAMNet and score 521 classes per 0.96 s frame & bundled TensorFlow model \\
 \texttt{LabelMapper} & service & Group classes, threshold, combine frames & \texttt{MlModel.label\_map} \\
-\texttt{AlertHandoffClient} & client & POST to C2 with retries & C2 API \\
-\texttt{RecordQuery\allowbreak Service} & service & Whitelisted, scoped, paged reads & \texttt{StoreReaders} \\
-\texttt{IntegrityService} & service & Async cross-store checks; re-send pending handoffs & readers, report repository \\
-\texttt{DataDictionary\allowbreak Service} & service & Serve and publish dictionary versions & \texttt{DictionaryVersion\allowbreak Repository} \\
-\texttt{ActivityPattern\allowbreak Service} & service & Hourly counts, baseline, anomaly score & \texttt{ActivityPattern\allowbreak Repository} \\
+\texttt{ModelCache} & service & Hold the loaded model and label map in each process & runner, mapper \\
+\texttt{ModelRegistry} & service & Create, edit, activate and retire model versions & \texttt{MlModelRepo} \\
+\texttt{ModelEvaluator} & service & Score a label map on an evaluation clip set & S3, runner \\
+\texttt{AlertHandoff\allowbreak Client} & client & POST to C2 with retries & C2 API \\
+\texttt{RecordQuery} & service & Whitelisted, scoped, paged reads & read-only database connection, MongoDB \\
+\texttt{integrity\_\allowbreak service} & module & Run integrity checks over MongoDB; report faults & MongoDB; reports saved by \texttt{IntegrityRepo} \\
+\texttt{dictionary\_\allowbreak service} & module & Generate the dictionary from live schemas; group and export & database connections \\
+\texttt{activity\_\allowbreak service} & module & Roll up detections; nightly baseline and anomaly score & \texttt{ActivityRepo} \\
+\texttt{PostgresRate\allowbreak Limiter} & service & Count record reads per caller in PostgreSQL & \texttt{rate\_limit\_hits} \\
+\texttt{Backlog\allowbreak Publisher} & service & Publish queue metrics to CloudWatch & MongoDB, CloudWatch \\
+\texttt{scheduler} & module & Run nightly jobs under a database lock & baseline, integrity and backup jobs \\
 \bottomrule
 \end{longtable}
 
 \subsection{Data and database design}
-C3 owns three PostgreSQL tables and two MongoDB collections, and writes only the processing fields of C1's
-\texttt{media\_events} (Figure~\ref{fig:c3-er}). Every document carries \texttt{tenant\_id} and \texttt{house\_id} so a
-query is scoped the same way as on the relational side.
+C3 owns five PostgreSQL tables and three MongoDB collections, and writes only the processing fields of C1's
+\texttt{media\_events} (Figure~\ref{fig:c3-er}). Detection and activity documents carry \texttt{tenant\_id} and
+\texttt{house\_id}, so they are scoped the same way as the relational side. Worker heartbeats are not tenant data.
 
 \figH{C3/c3-er}{0.95}{C3 entity-relationship diagram (white = C3-owned, grey = other components)}{fig:c3-er}
 
@@ -354,19 +396,33 @@ query is scoped the same way as on the relational side.
 \textbf{Table / field} & \textbf{Type} & \textbf{Constraint / description} \\
 \midrule
 \endhead
-\texttt{ml\_models.label\_map} & JSONB & The label map (Section~\ref{sec:c3-tbd1}); exactly one row \texttt{is\_active} (partial unique index) \\
+\texttt{ml\_models.label\_map} & JSONB & The label map (Section~\ref{sec:c3-tbd1}) \\
+\texttt{ml\_models.status} & VARCHAR CHECK & \texttt{registered}, \texttt{evaluated}, \texttt{active}, \texttt{retired}; at most one \texttt{active} row (partial unique index) \\
+\texttt{model\_evaluations.\allowbreak metrics} & JSONB & One row per evaluation run, with model, dataset and times \\
 \texttt{integrity\_reports.status} & VARCHAR CHECK & \texttt{running}, \texttt{done}, \texttt{failed}; \texttt{findings} JSONB \\
 \texttt{data\_dictionary\_versions.document} & JSONB & Entities, fields, types, owner component; immutable per version \\
+\texttt{rate\_limit\_hits} & composite key & \texttt{bucket}, \texttt{key}, \texttt{window\_start}; \texttt{hits} per caller per 60 s window \\
 \texttt{ai\_detections.\_id} & UUID string & \texttt{detection\_id}; C2 stores it in \texttt{alerts.detection\_id} \\
 \texttt{ai\_detections.media\_id} & UUID string & UNIQUE; link to \texttt{media\_events.\_id} \\
+\texttt{ai\_detections.model} & object & \texttt{\{model\_id, name, version\}} \\
 \texttt{ai\_detections.labels[]} & array & \texttt{\{label, confidence, source\_class, start\_s, end\_s\}}, sorted by confidence \\
 \texttt{ai\_detections.room\_id} & UUID & Copied from the clip so C2 can match room rules \\
-\texttt{activity\_patterns.\_id} & string & \texttt{house:room:date}; \texttt{hours[24]}, \texttt{baseline[24]}, \texttt{anomaly\_score} 0--1 \\
-\texttt{media\_events} (C3 fields) & mixed & \texttt{status}, \texttt{attempts}, \texttt{claimed\_at}, \texttt{error}, \texttt{detection\_id}, \texttt{handoff\_status} (\texttt{done}, \texttt{pending}) \\
+\texttt{activity\_patterns.\_id} & string & \texttt{house:room:date}; \texttt{hours[24]}, \texttt{baseline\_mean[24]}, \texttt{baseline\_std[24]}, \texttt{anomaly\_score} 0--1 or empty, \texttt{counted} (detection ids), \texttt{last\_activity\_at} \\
+\texttt{worker\_heartbeats.\_id} & string & Worker id; host name, model version, \texttt{last\_heartbeat}, processed and failed counts, average latency \\
+\texttt{media\_events} (C3 fields) & mixed & \texttt{status}, \texttt{attempts}, \texttt{claimed\_at}, \texttt{worker\_id}, \texttt{error}, \texttt{detection\_id}, \texttt{handoff\_status} (\texttt{none}, \texttt{pending}, \texttt{done}) \\
 \bottomrule
 \end{longtable}
-\textbf{Indexes.} \texttt{ai\_detections \{media\_id:1\}} unique; \texttt{\{house\_id:1, top\_label:1, detected\_at:-1\}};
-\texttt{activity\_patterns \{house\_id:1, room\_id:1, date:-1\}}; \texttt{media\_events \{status:1, uploaded\_at:1\}} (claim order, owned by C1).
+\textbf{Indexes.} \texttt{ai\_detections}: \texttt{\{media\_id:1\}} unique; \texttt{\{house\_id:1, detected\_at:-1\}};
+\texttt{\{house\_id:1, top\_label:1, detected\_at:-1\}}; \texttt{\{tenant\_id:1, detected\_at:-1\}}.
+\texttt{activity\_patterns}: \texttt{\{house\_id:1, room\_id:1, date:-1\}}. \texttt{worker\_heartbeats}:
+\texttt{\{last\_heartbeat:1\}}, which expires entries after 600 s. \texttt{media\_events}:
+\texttt{\{status:1, uploaded\_at:1\}} (claim order, owned by C1). The C3 API creates the C3 indexes when it starts; if
+the database cannot be reached then, the API still starts without creating them.
+
+\textbf{MongoDB Atlas.} On AWS the document store is MongoDB Atlas on the free M0 tier. In a check from a development
+machine, C3 connected as \texttt{c3\_app} and its API created the six C3 indexes at startup. M0 allows 0.5 GB of storage
+(uncompressed documents plus indexes), 100 operations per second, 10 GB in and 10 GB out in any seven days, and 500
+connections.
 
 \subsection{Program function descriptions}
 \begin{longtable}{L{4.0cm}L{4.0cm}L{6.6cm}}
@@ -380,33 +436,34 @@ query is scoped the same way as on the relational side.
 \textbf{Function} & \textbf{Inputs $\rightarrow$ outputs} & \textbf{Logic} \\
 \midrule
 \endhead
-\texttt{claimNext()} & none $\rightarrow$ MediaEvent? & Oldest \texttt{queued}, or \texttt{processing} older than 120 s, $\rightarrow$ \texttt{processing}, attempts + 1 \\
-\texttt{classify(ev, force)} & clip $\rightarrow$ Detection & S3, decode, YAMNet, label map, store, rollup, handoff \\
+\texttt{claim\_next(worker)} & worker id $\rightarrow$ MediaEvent? & Oldest \texttt{queued}, or \texttt{processing} claimed more than 120 s ago, $\rightarrow$ \texttt{processing}, attempts + 1 \\
+\texttt{classify(ev, force)} & clip $\rightarrow$ Detection & S3, decode, YAMNet, label map, store, rollup, handoff, mark analysed \\
 \texttt{LabelMapper.\allowbreak apply} & frame scores $\rightarrow$ labels & Per-label threshold and frame-combine rule \\
-\texttt{handleFailure(ev, err)} & clip, error $\rightarrow$ void & attempts $<$ 3: \texttt{queued}; else \texttt{failed} \\
-\texttt{anomalyScore(p)} & pattern $\rightarrow$ 0--1 & Mean over hours of $\min(1, |c_h-\mu_h|/(3\sigma_h+1))$ vs 28-day baseline \\
-\texttt{scopeFilter(role, claims)} & claims $\rightarrow$ filter & Table~\ref{tab:c3-scope-dt} \\
+\texttt{mark\_failure} & clip, attempts, error $\rightarrow$ status & attempts $<$ 3: \texttt{queued}; else \texttt{failed} \\
+\texttt{compute\_\allowbreak baseline} & house, room, day $\rightarrow$ score 0--1 & Nightly. Baseline over the days with data in the previous 28; score is the mean over hours of $\min(1, |c_h-\mu_h|/(3\sigma_h+1))$; empty with fewer than 14 such days \\
+\texttt{record\_scope} & caller, \texttt{tenant\_id?} $\rightarrow$ filter & Table~\ref{tab:c3-scope-dt} \\
 \bottomrule
 \end{longtable}
 
-\figH{C3/c3-inference-flow}{0.55}{Inference worker flowchart: claim, decode, infer, map labels, store, hand off to C2, with retry and failure paths}{fig:c3-inference}
+\figH{C3/c3-inference-flow}{0.75}{Inference worker flowchart: claim, decode, infer, map labels, store, hand off to C2, with retry and failure paths}{fig:c3-inference}
 
 \begin{Shaded}
 \begin{Code}
-function classify(ev, force=false):
-    if aiDetections.findByMedia(ev._id) and not force: raise 409 already_analyzed
-    pcm    = decodeTo16kMono(s3.getBytes(ev.s3.key), ev.media_kind)   # video -> audio track
-    model  = mlModels.active()                                        # cached; carries label_map
-    labels = labelMapper.apply(yamnet.infer(pcm), model.label_map)   # may be empty
+function classify(ev, model, force=false):
+    if not force and aiDetections.existsForMedia(ev._id): raise DetectionExists    # API: 409 already_analyzed
+    pcm    = decodeTo16kMono(s3.getBytes(ev.s3.key))               # video -> audio track, first 30 s
+    labels = labelMapper.apply(yamnet.classify(pcm), model.label_map)              # may be empty
     det = Detection(id=uuid4(), media_id=ev._id, tenant_id=ev.tenant_id, house_id=ev.house_id,
-                    room_id=ev.room_id, model=(model.name, model.version), labels=labels,
+                    room_id=ev.room_id, model=(model.id, model.name, model.version), labels=labels,
                     top_label=labels[0].label if labels else "none",
                     top_confidence=labels[0].confidence if labels else 0.0, detected_at=now())
-    aiDetections.upsertByMedia(det)
-    mediaEvents.setAnalyzed(ev._id, det.id)
-    activity.rollup(det)
-    try:    handoff.evaluate(det); mediaEvents.setHandoff(ev._id, "done")     # 3 retries inside
-    except: mediaEvents.setHandoff(ev._id, "pending")                         # re-sent by integrity job
+    aiDetections.upsertByMedia(det)              # a forced re-run keeps the existing detection id
+    return finish(ev, det)
+
+function finish(ev, det):                         # also used when an earlier attempt stored det
+    activity.rollup(det)                          # counted once per detection id
+    status = handoff.evaluate(det)                # "done", or "pending" after retries or an error
+    mediaEvents.markAnalyzed(ev._id, det.id, status)             # clears claimed_at and worker_id
     return det
 
 function apply(frames, label_map):                    # frames: n x 521 scores
@@ -422,15 +479,18 @@ function apply(frames, label_map):                    # frames: n x 521 scores
 
 \subsection{Behavior: clip state machine}
 Figure~\ref{fig:c3-state} is the clip state machine as C3 drives it. The claim makes \texttt{queued} to
-\texttt{processing} atomic; an error or a 120 s visibility timeout returns the clip to \texttt{queued} while
-attempts $<$ 3; the third failure sets \texttt{failed}, from which an operator can requeue.
+\texttt{processing} atomic. An error returns the clip to \texttt{queued} while attempts $<$ 3. An error on the third or
+later attempt sets \texttt{failed}, from which an operator can requeue. A clip in \texttt{processing} for more than
+120 s is claimed again and stays \texttt{processing}. A clip becomes \texttt{analyzed} after the handoff attempt, with
+\texttt{handoff\_status} \texttt{done} or \texttt{pending}.
 
 \figH{C3/c3-mediaevent-state}{1.0}{Clip state machine in media\_events: queued, processing, analyzed, failed}{fig:c3-state}
 
 \subsection{Behavior: sequence diagrams}\label{sec:c3-seq}
 Figure~\ref{fig:c3-seq} is Classify a clip (UC-03) on the worker path, ending with the handoff to C2 and its
 retry branch. The on-demand \texttt{POST /inference/classify} runs the same pipeline without the claim.
-Figure~\ref{fig:c3-seq-records} shows cloud staff browsing scoped records and running an asynchronous integrity check.
+Figure~\ref{fig:c3-seq-records} shows a signed-in user browsing scoped records and cloud staff running an asynchronous
+integrity check.
 
 \figH{C3/c3-seq-classify}{1.0}{Sequence (a): worker claims, classifies, stores and hands off to C2 (UC-03)}{fig:c3-seq}
 \figH{C3/c3-seq-records}{0.95}{Sequence (b): scoped record browsing and an asynchronous integrity check}{fig:c3-seq-records}
@@ -440,8 +500,8 @@ Figure~\ref{fig:c3-seq-records} shows cloud staff browsing scoped records and ru
 
 \subsection{The label map (TBD-1, resolved)}\label{sec:c3-tbd1}
 This resolves TBD-1: the 521 YAMNet AudioSet classes map to seven home labels. YAMNet scores a clip in about
-0.96-second frames, so a 10-second clip gives about ten frames. Thresholds are design defaults to be validated in
-D3 (TBD-3). A fall is inferred from its sound through \texttt{fall\_indicator}. C2's alert types use these labels as triggers.
+0.96-second frames, so a 10-second clip gives about ten frames. Thresholds are design defaults.
+Their validation (TBD-3) is not yet verified. A fall is inferred from its sound through \texttt{fall\_indicator}. C2's alert types use these labels as triggers.
 
 \begin{longtable}{L{2.6cm}L{1.9cm}L{5.0cm}L{1.6cm}L{2.4cm}}
 \caption{Label map}\\
@@ -454,8 +514,8 @@ D3 (TBD-3). A fall is inferred from its sound through \texttt{fall\_indicator}. 
 \textbf{Home label} & \textbf{Category} & \textbf{YAMNet source classes (examples)} & \textbf{Min conf.} & \textbf{Frame rule} \\
 \midrule
 \endhead
-\texttt{smoke\_alarm} & emergency & Smoke detector, smoke alarm; Fire alarm; Alarm & 0.50 & max \\
-\texttt{distress\_sound} & emergency & Screaming; Shout; Yell; Crying, sobbing & 0.60 & 2 consecutive \\
+\texttt{smoke\_alarm} & emergency & Smoke detector, smoke alarm; Fire alarm; Alarm; Beep, bleep & 0.50 & max \\
+\texttt{distress\_sound} & emergency & Screaming; Shout; Yell; Crying, sobbing; Baby cry, infant cry & 0.60 & 2 consecutive \\
 \texttt{glass\_break} & security & Glass; Shatter; Breaking & 0.55 & max \\
 \texttt{fall\_indicator} & safety & Thump, thud; Bang; Slam & 0.65 & 2 consecutive \\
 \texttt{cough} & wellness & Cough; Throat clearing & 0.55 & mean \\
@@ -482,6 +542,33 @@ Diffuse, ongoing (speech, cough) & mean over frames & Rewards presence across th
 \bottomrule
 \end{longtable}
 
+\subsection{Model lifecycle}
+A model version is a label map over the bundled YAMNet model, and at most one version is active.
+\begin{longtable}{L{2.6cm}L{3.6cm}L{8.2cm}}
+\caption{Model version actions}\\
+\toprule
+\textbf{Action} & \textbf{Allowed when} & \textbf{Result} \\
+\midrule
+\endfirsthead
+\caption[]{Model version actions (continued)}\\
+\toprule
+\textbf{Action} & \textbf{Allowed when} & \textbf{Result} \\
+\midrule
+\endhead
+Create & the version is new & Status \texttt{registered}; label map copied from the active version unless one is given \\
+Edit label map & not active & Status returns to \texttt{registered}; \texttt{409 model\_active} for the active version \\
+Evaluate & any version & Metrics stored; \texttt{registered} becomes \texttt{evaluated}; other statuses stay \\
+Activate & evaluated or retired & Becomes \texttt{active} and the previous one \texttt{retired}, in one transaction; activating a retired version is a rollback \\
+Retire & not active & Status \texttt{retired} \\
+\bottomrule
+\end{longtable}
+Evaluation runs a label map over the clips listed in \texttt{models/eval/\{dataset\}/manifest.json} in S3 (default
+\texttt{eval-v1}). It reports accuracy, macro F1, per-label precision, recall and F1, a confusion matrix and latency.
+
+\textbf{Model reload.} Each worker checks the active model on every heartbeat (10 s) and loads a new one. If loading
+fails, it keeps the old model and tries again. Each API copy reads the active model on every inference request, so its
+first request after an activation also loads the model.
+
 \subsection{Worker claim and retry}
 \begin{longtable}{L{3.4cm}L{3.0cm}L{8.2cm}}
 \caption{Claim and retry}\\
@@ -497,10 +584,15 @@ Diffuse, ongoing (speech, cough) & mean over frames & Rewards presence across th
 \texttt{queued} & oldest first & Claim: \texttt{processing}, attempts + 1 \\
 \texttt{processing} & error, attempts $<$ 3 & Back to \texttt{queued} \\
 \texttt{processing} & older than 120 s & Reclaimable (worker crashed) \\
-\texttt{processing} & error, attempts = 3 & \texttt{failed}, error logged \\
+\texttt{processing} & error, attempts $\geq$ 3 & \texttt{failed}, error logged \\
 \texttt{failed} & operator requeue & \texttt{queued}, attempts = 0 \\
 \bottomrule
 \end{longtable}
+
+\subsection{Worker heartbeats}
+Every 10 s each worker writes one document to \texttt{worker\_heartbeats} with its id, host name, model version, processed
+and failed counts and average latency. An entry expires after 600 s without an update. The Models page counts a worker
+as live if it reported within 2 minutes. The backlog metric counts it as active if it reported within 30 s.
 
 \subsection{Record scope decision table}
 \begin{longtable}{L{3.6cm}L{3.6cm}L{3.6cm}L{3.8cm}}
@@ -521,23 +613,33 @@ dictionary, integrity, requeue & no & no & yes \\
 \bottomrule
 \end{longtable}
 
+\textbf{Tenant isolation tests.} An integration test calls C3 as owners outside one house and checks that they get none
+of its data: lists and filters on all seven record entities, records by id (\texttt{404}), detection statistics and
+activity patterns. It also checks that \texttt{iot\_staff} stay inside their tenant, that staff-only routes and a service
+without \texttt{records:read} get \texttt{403}, and that \texttt{cloud\_staff} can narrow results by \texttt{tenant\_id}.
+
 \subsection{Integrity validation}
+The check reads the MongoDB collections and changes no clip, detection or activity data. It stores a report in
+\texttt{integrity\_reports}. Each finding has a kind, a severity, an entity ID and detail.
 \begin{longtable}{L{4.2cm}L{5.2cm}L{5.2cm}}
 \caption{Integrity checks}\\
 \toprule
-\textbf{Condition} & \textbf{Check} & \textbf{Reported action} \\
+\textbf{Condition} & \textbf{Check} & \textbf{Finding (severity)} \\
 \midrule
 \endfirsthead
 \caption[]{Integrity checks (continued)}\\
 \toprule
-\textbf{Condition} & \textbf{Check} & \textbf{Reported action} \\
+\textbf{Condition} & \textbf{Check} & \textbf{Finding (severity)} \\
 \midrule
 \endhead
-Detection with no clip & \texttt{ai\_detections.media\_id} not in \texttt{media\_events} & Orphan detection (high) \\
-Clip analysed, no detection & \texttt{status = analyzed}, no \texttt{detection\_id} & Missing detection; re-classify (medium) \\
-Alert with dangling link & \texttt{alerts.detection\_id} not in \texttt{ai\_detections} & Broken cross-store link (high) \\
-Clip stuck processing & \texttt{processing} older than 120 s & Requeue candidate (medium) \\
-Handoff pending & \texttt{handoff\_status = pending} & Re-send to C2 automatically (low) \\
+Detection with no clip & \texttt{ai\_detections.media\_id} not in \texttt{media\_events} & \texttt{orphan\_\allowbreak detection} (medium) \\
+Clip analysed, no detection & \texttt{status = analyzed}, no \texttt{detection\_id} & \texttt{analyzed\_\allowbreak no\_\allowbreak detection} (high) \\
+Clip stuck processing & \texttt{status = processing}, claimed more than 360 s ago, and the claiming worker has no heartbeat & \texttt{stuck\_\allowbreak processing} (medium) \\
+Handoff pending & \texttt{status = analyzed}, \texttt{handoff\_status = pending} & \texttt{handoff\_\allowbreak pending} (medium) \\
+Claim left on a finished clip & \texttt{status = analyzed} with \texttt{claimed\_at} or \texttt{worker\_id} still set & \texttt{lingering\_\allowbreak claim} (low) \\
+Detection in the wrong scope & detection \texttt{tenant\_id} or \texttt{house\_id} differs from its clip & \texttt{detection\_\allowbreak scope\_\allowbreak mismatch} (high) \\
+Activity data in the wrong scope & activity document tenant or house differs from the clip of a counted detection & \texttt{activity\_\allowbreak scope\_\allowbreak mismatch} (high) \\
+Activity count wrong & sum of \texttt{hours} differs from the number of counted detections & \texttt{bucket\_\allowbreak count\_\allowbreak mismatch} (low) \\
 \bottomrule
 \end{longtable}
 
@@ -553,11 +655,46 @@ Handoff pending & \texttt{handoff\_status = pending} & Re-send to C2 automatical
 \textbf{Score} & \textbf{Band} & \textbf{Shown as} \\
 \midrule
 \endhead
-$<$ 0.30 & normal & No marker \\
-0.30 -- 0.60 & unusual & ``Unusual activity'' note on Home Overview \\
-$\geq$ 0.60 & anomalous & Highlighted room card; listed for staff review \\
+$<$ 0.30 & normal & ``Normal'' on the Activity page \\
+0.30 -- 0.60 & unusual & ``Unusual'' on the Activity page \\
+$\geq$ 0.60 & anomalous & ``Anomalous'' on the Activity page \\
+no score & \texttt{insufficient\_data} & ``Collecting data'' on the Activity page \\
 \bottomrule
 \end{longtable}
+
+\subsection{Scheduled jobs}
+\begin{longtable}{L{3.2cm}L{2.4cm}L{8.8cm}}
+\caption{Nightly jobs}\\
+\toprule
+\textbf{Job} & \textbf{Time (UTC)} & \textbf{Work} \\
+\midrule
+\endfirsthead
+\caption[]{Nightly jobs (continued)}\\
+\toprule
+\textbf{Job} & \textbf{Time (UTC)} & \textbf{Work} \\
+\midrule
+\endhead
+Activity baseline & 02:00 & Baseline and anomaly score for rooms with activity that day \\
+Integrity check & 03:00 & One report across all tenants \\
+Backup & 04:00 & Backup to S3 \\
+\bottomrule
+\end{longtable}
+Every worker runs the scheduler. Before a run it takes a PostgreSQL advisory lock for that job, and a worker that finds
+the lock held skips the run. The integrity job also skips if an all-tenant report started in the last 10 minutes.
+
+\subsection{Queue backlog metric}
+Each C3 API copy can publish three CloudWatch metrics in namespace \texttt{HomeAI/C3}, every 60 s by default and with
+no dimensions: \texttt{QueuedClips}, \texttt{ActiveWorkers} and \texttt{BacklogPerWorker}
+(\texttt{QueuedClips / max(1, ActiveWorkers)}). Publishing is off unless enabled, and the AWS settings enable it. A failed
+publish logs a warning and the API keeps running. Terraform defines a scaling policy for the worker group that targets
+an average \texttt{BacklogPerWorker} of 5, next to a CPU policy. On AWS, with the worker stopped and 40 clips queued,
+this policy raised the worker group's desired size from 1 to 2 and a second instance launched.
+
+\subsection{Backup}
+The nightly job writes to S3 under \texttt{backups/<date>/}: a dump of PostgreSQL schema \texttt{c3}, a dump of
+\texttt{ai\_detections}, \texttt{activity\_patterns} and \texttt{worker\_heartbeats}, and an export of the C3 fields of
+\texttt{media\_events}. Backups are kept for 14 days. On AWS, an on-demand backup was written to S3 and its files were checked. An integration
+test covers restore.
 
 % ============================================================================
 \section{Component Graphic User Interface Design}
@@ -574,25 +711,49 @@ $\geq$ 0.60 & anomalous & Highlighted room card; listed for staff review \\
 \textbf{Element} & \textbf{Rule} \\
 \midrule
 \endhead
-Workspace & One page family in the cloud-staff workspace (\texttt{/ops/records}, \texttt{/ops/dictionary}, \texttt{/ops/integrity}) inside C4's shell. \\
-Data views & Entity chips, filter bar and paged table; IDs shortened with copy-on-click; times in the viewer's zone with UTC on hover. \\
-Status encoding & Clip status and finding severity as icon + word, never colour alone. \\
-Long tasks & Integrity check shows a running state and polls the report every 5 s. \\
-Safety & Only read and requeue actions; no edit or delete of records from the UI. \\
+Workspace & Seven routes for \texttt{cloud\_staff} inside C4's shell (Table~\ref{tab:c3-pages}). \\
+Data views & Record tables are paged; IDs are shortened and have a copy button; record values, including times, are shown as returned. \\
+Status encoding & Always a word: coloured badges for model status and finding severity, coloured text for the activity band, plain text for record status. \\
+Long tasks & A running integrity report is polled every 5 s; the model deployment tiles refresh every 10 s. \\
+Safety & Records are read-only. Activation asks for confirmation, and so does saving the label map of an evaluated or retired version. \\
+Keyboard & The record detail and the new-version dialog take focus, keep Tab inside, close with Esc and return focus. Records open from a View button. Focus is kept after actions. Copy and Requeue buttons are named by ID. \\
+Announcements & Copy results, integrity progress and classification results are announced. Version and label-map errors are announced. A rejected new version and an empty class list move focus to the field. \\
 \bottomrule
 \end{longtable}
 
 \subsection{Storyboard}
-Figure~\ref{fig:c3-story}: path~A shows a clip being queued, claimed, classified and handed off (1--4). Path~B shows
-cloud staff browsing detections, paging scoped results, running an integrity check and acting on its findings (5--8).
+Figure~\ref{fig:c3-story}: path~A shows cloud staff creating a model version, editing its label map, evaluating and
+activating it, then testing a clip (1--4). Path~B shows them browsing detections on Records, reading activity, running
+an integrity check and exporting the data dictionary (5--8).
 
-\figH{C3/c3-storyboard}{1.0}{C3 storyboard: automatic classification and staff data checks}{fig:c3-story}
+\figH{C3/c3-storyboard}{1.0}{C3 storyboard: model management and data checks by cloud staff}{fig:c3-story}
 
 \subsection{Function partition tree}
-\figH{C3/c3-gui-tree}{0.66}{C3 GUI function partition: Database Records and its functions}{fig:c3-gui-tree}
+\figH{C3/c3-gui-tree}{0.66}{C3 GUI function partition: the seven pages and their functions}{fig:c3-gui-tree}
+
+\begin{longtable}{L{3.4cm}L{11.2cm}}
+\caption{C3 pages}\label{tab:c3-pages}\\
+\toprule
+\textbf{Route} & \textbf{What the page shows} \\
+\midrule
+\endfirsthead
+\caption[]{C3 pages (continued)}\\
+\toprule
+\textbf{Route} & \textbf{What the page shows} \\
+\midrule
+\endhead
+\texttt{/ops/models} & Tiles for the active model, live workers, queue (queued, processing, failed) and latency (highest worker average) with clips per minute. Version table with status, source, accuracy and registration time. New version dialog (version, notes). \\
+\texttt{/ops/models/\allowbreak\{id\}} & Evaluate, and Activate or Roll back. Metric tiles. Label-map editor (source classes, threshold, frame rule) with Save and Reset, read-only for the active version. Latest per-label metrics, confusion matrix and evaluation history. \\
+\texttt{/ops/classify} & Upload a clip and classify it with the active model. Top label, confidence, duration, latency, home labels and raw YAMNet top 10. Nothing is stored. \\
+\texttt{/ops/records} & Seven entity buttons. Tenant, house and \texttt{field:value} filters with Clear. Paged table; View opens a record as JSON. \\
+\texttt{/ops/integrity} & Run check (all tenants), recent reports, and findings with severity, kind and entity ID. Findings of kind \texttt{stuck\_\allowbreak processing} and \texttt{analyzed\_\allowbreak no\_\allowbreak detection} have a Requeue button. The endpoint accepts only \texttt{failed} clips, so unless the clip has since failed it answers \texttt{409 not\_failed} and the page says the clip is not in a failed state. \\
+\texttt{/ops/dictionary} & Version selector, Generate, Export CSV, and entities grouped by owner component with field name, type and description. \\
+\texttt{/ops/activity} & House and room selectors. Today's counts per hour (UTC), the baseline when ready, the band and the anomaly score. With all rooms selected, it shows the first room returned. \\
+\bottomrule
+\end{longtable}
 
 \subsection{UI markup diagram and wireframe}
-\figH{C3/c3-wireframe-records}{0.9}{UI markup of Database Records: entity chips, filters, scoped table, integrity panel and actions}{fig:c3-wireframe}
+\figH{C3/c3-wireframe-records}{0.9}{UI markup of Database Records: entity chips, filters and scoped table}{fig:c3-wireframe}
 
 \begin{longtable}{L{0.6cm}L{3.0cm}L{2.6cm}L{4.0cm}L{4.4cm}}
 \caption{Database Records markup legend}\label{tab:c3-markup}\\
@@ -605,12 +766,11 @@ cloud staff browsing detections, paging scoped results, running an integrity che
 \textbf{\#} & \textbf{Element} & \textbf{Template} & \textbf{Data source} & \textbf{Behaviour} \\
 \midrule
 \endhead
-1 & Navigation & AppShell (C4) & JWT role & Ops links only for cloud staff \\
-2 & Entity chips & ChipGroup & entity whitelist & Selecting reloads the table \\
-3 & Filter bar & FilterBar & houses in scope & House, date range, field filter \\
-4 & Results table & DataTable & \texttt{GET /records/\{entity\}} & Paged 25 rows; shows scope \\
-5 & Integrity panel & FindingList & \texttt{GET /integrity-reports/\{id\}} & Severity icon + word \\
-6 & Actions & ActionBar & \texttt{POST /integrity-checks}, dictionary, requeue & Run (202), export, requeue failed clips \\
+1 & Navigation & AppShell (C4) & JWT role & C3 page links show for cloud staff \\
+2 & Entity chips & buttons & seven entities & Selecting reloads the table \\
+3 & Filter bar & FilterSelect, text input & tenants (C4), houses (C1) & Tenant, house and field filter; Clear \\
+4 & Results table & DataTable, Pagination & \texttt{GET /records/\{entity\}} & 25 rows per page; scope note \\
+5 & Record detail & drawer & selected row & View or row click shows JSON; Esc closes \\
 \bottomrule
 \end{longtable}
 
@@ -626,10 +786,11 @@ cloud staff browsing detections, paging scoped results, running an integrity che
 \textbf{Template} & \textbf{Used on} & \textbf{Props / behaviour} \\
 \midrule
 \endhead
-DataTable & Records, dictionary & Server-side paging and sort \\
-FilterBar & Records & House picker, date range, field filter \\
-ChipGroup & Records & Single-select entity \\
-FindingList & Integrity & Findings with severity, link to the record \\
-StatusChip & Records & Clip status icon + word \\
+DataTable & Records, Models & Typed table with row click; sortable columns on Models, sorted in the browser \\
+Pagination & Records & Server-side paging \\
+FilterSelect & Records, Activity & Tenant, house and room selectors \\
+KpiTile & Models, model detail & Deployment and metric tiles \\
+ConfirmDialog & Model detail & Confirms activation and label-map saves \\
+ConfidenceBars & Test classify & Home labels and raw class scores \\
 \bottomrule
 \end{longtable}
