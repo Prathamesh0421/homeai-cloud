@@ -98,7 +98,7 @@ listens on :80 (`SITE_ADDRESS=:80`) and trusts the ALB for `X-Forwarded-For`.
 | A-7 | Auto Scaling: API ASG min 1 / max 3, target tracking CPU 60 %; worker ASG min 1 / max 2 on the queued-clip metric from S-7 (fallback CPU 60 %); C3 schedulers run on one API instance only (S-4 lock) | Mohit + Renuka | API: desired 1→2 recorded 28 Nov. Worker: `BacklogPerWorker` target tracking (target 5) scaled desired 1→2 on 30 Nov after stopping `c3-worker` and queuing 40 clips (`BacklogPerWorker=40` for ~3 min); ASG activity + CloudWatch in `docs/RESULTS.md` / `results/a7_*` |
 | A-8 | CloudWatch: container logs (awslogs driver or agent) per service; alarms for ALB 5xx, unhealthy hosts, CPU; the $25 budget alarm from `06` §5 (create it if missing); one dashboard | Mohit | dashboard screenshot in the report |
 | A-9 | Runbook `infra/aws/README.md`: apply, deploy a new version (rolling instance refresh), scale for the demo, stop to save cost, destroy after grading | Mohit + Prathamesh | another member can follow it |
-| A-10 | Re-run I-tests, Playwright specs and E2E-1 against the ALB URL | all | green on the ALB URL |
+| A-10 | Re-run I-tests, Playwright specs and E2E-1 against the ALB URL | all | green on the ALB URL (C3: B2 passed; B1 15 of 16, the one failure was a stale test, fixed in PR #61; see "A-10 on AWS: C3 tests" in `docs/RESULTS.md`) |
 
 Cost guard: run the ASGs at min 1 outside test sessions, scale to 2 only for measurements and the demo, stop
 everything when idle, destroy after grading (`06` §6).

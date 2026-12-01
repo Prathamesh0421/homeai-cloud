@@ -264,6 +264,31 @@ A-0 secrets, 28 Nov 2026:
 | I-2, I-3 `test_c2_detections.py` + I-6 `test_c2_tenant_isolation.py` (C2) | 13 passed (20.8 s), 29 Nov | real clips through C1 → C3 (c3-worker on the API host for the window) → C2: glass_break 0.557 → intrusion/high, duplicate on resend; cough.wav no label, dog 0.722 held in quiet hours; contact order, sensitivity; Sunrise/Oak owners never see Maple's alert (lists, stats, by id 403, actions 403, staff routes 403) |
 | Playwright `c2-alert-lifecycle.spec.ts` | 2 passed, 1 skipped (11.1 s), 29 Nov | owner opens, acknowledges and resolves a real alert; ops room rule + duplicate 409. Public alert-view test skipped: its `view_link` only exists with `DEMO_MODE=1` (off on AWS outside the demo window) |
 
+### A-10 on AWS: C3 tests
+
+Target: the ALB over HTTP (`HOMEAI_API_URL` and `E2E_BASE_URL` set to it). Before the runs, the queue was
+empty, one worker was live and 1.0.0 was the active model.
+
+| Test | Result | Notes |
+|---|---|---|
+| B1 `tests/integration/test_c3_tenant_isolation.py` (I-6, C3 part, 16 tests) | first full run: 15 passed, 1 failed (78 s); the fixed test passed alone in a re-run (11 s) | The failure was a stale assertion in `test_iot_staff_lists_show_only_their_tenant`. It allowed two houses, and the stack has four Acme houses. Isolation held: IoT staff saw only Acme houses and nothing of Sunrise or Pine. The fix is in PR #61. The whole file has not been run in one go since the fix. |
+| B2 `web/e2e/c3-model-activate.spec.ts` | 1 passed (21 s) | Ops created a model version, evaluated it on `eval-v1` (8 clips), activated it and rolled back, through the web page. 1.0.0 was active again afterwards. |
+
+Left on the stack:
+
+- B1: four Glass break alerts across the two runs (two per run, one in Maple and one in Pine). All are
+  resolved. Each run also left one clip and one detection per house. Each Maple alert also sent in-app and
+  email notifications. Delivery was not checked.
+- B2: one retired model version and one stored evaluation. 1.0.0 is active again, with a new activation time.
+
+The new model was active for under a second, so the worker probably did not load it. Model reload on AWS was
+not checked.
+
+Not run: I-8 (`test_c3_worker_scale.py`). It needs two workers, the stack had one, and worker scale-out is
+covered by A-7. The E2E run and the other components' specs were not part of this C3 pass.
+
+The raw logs, the HTML report and the video are kept by the C3 owner outside the repo.
+
 ## S-8 — c4-dashboard detail (AWS ALB + API ASG, 28 Nov 2026)
 
 Host: 2 × t3.medium EC2 (API ASG, `homeai-prod-api`) behind the ALB, each running the full
