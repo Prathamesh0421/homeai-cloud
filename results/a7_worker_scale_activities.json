@@ -1,0 +1,37 @@
+[
+    {
+        "Status": "WaitingForInstanceWarmup",
+        "Desc": "Launching a new EC2 instance: i-0b2ee48a79a90f534",
+        "Cause": "At 2026-11-30T01:53:41Z a monitor alarm TargetTracking-homeai-prod-worker-AlarmHigh-95273f64-4d7d-4ed1-ae12-984eb5309db9 in state ALARM triggered policy homeai-prod-worker-backlog changing the desired capacity from 1 to 2.  At 2026-11-30T01:53:47Z an instance was started in response to a difference between desired and actual capacity, increasing the capacity from 1 to 2.",
+        "Start": "2026-11-30T01:53:49.130000+00:00",
+        "End": null
+    },
+    {
+        "Status": "Successful",
+        "Desc": "Launching a new EC2 instance: i-00ffb04575314b01f",
+        "Cause": "At 2026-11-29T09:10:51Z a user request update of AutoScalingGroup constraints to min: 0, max: 2, desired: 1 changing the desired capacity from 0 to 1.  At 2026-11-29T09:10:59Z an instance was started in response to a difference between desired and actual capacity, increasing the capacity from 0 to 1.",
+        "Start": "2026-11-29T09:11:00.672000+00:00",
+        "End": "2026-11-29T09:11:05+00:00"
+    },
+    {
+        "Status": "Successful",
+        "Desc": "Terminating EC2 instance: i-0562020260919e986",
+        "Cause": "At 2026-11-28T19:30:41Z a user request update of AutoScalingGroup constraints to min: 0, max: 1, desired: 0 changing the desired capacity from 1 to 0.  At 2026-11-28T19:30:49Z an instance was taken out of service in response to a difference between desired and actual capacity, shrinking the capacity from 1 to 0.  At 2026-11-28T19:30:49Z instance i-0562020260919e986 was selected for termination.",
+        "Start": "2026-11-28T19:30:49.282000+00:00",
+        "End": "2026-11-28T19:31:31+00:00"
+    },
+    {
+        "Status": "Successful",
+        "Desc": "Launching a new EC2 instance: i-0562020260919e986",
+        "Cause": "At 2026-11-28T18:19:12Z an instance was launched in response to an instance refresh.",
+        "Start": "2026-11-28T18:19:14.021000+00:00",
+        "End": "2026-11-28T18:20:48+00:00"
+    },
+    {
+        "Status": "Successful",
+        "Desc": "Terminating EC2 instance: i-04be4af3fb1937161",
+        "Cause": "At 2026-11-28T18:19:12Z an instance was taken out of service in response to an instance refresh.",
+        "Start": "2026-11-28T18:19:12.379000+00:00",
+        "End": "2026-11-28T18:19:54+00:00"
+    }
+]
