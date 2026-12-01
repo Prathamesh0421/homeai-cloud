@@ -320,14 +320,19 @@ IOT_ENTITIES = [entity for entity in ENTITIES if entity != "alerts"]
 
 def test_iot_staff_lists_show_only_their_tenant(stack, records, made):
     token = token_for(stack, IOT)
+    # Every house of Acme as cloud staff see it: the seed has Maple and Oak, and a shared stack may
+    # have more (houses added by hand). IoT staff must see all of them and nothing of Sunrise.
+    ops_houses, _ = records.page(OPS, token_for(stack, OPS), "houses", tenant_id=ACME)
+    acme_houses = {row["house_id"] for row in ops_houses}
+    assert {MAPLE, OAK} <= acme_houses and PINE not in acme_houses, acme_houses
     for entity in IOT_ENTITIES:
         key = ENTITIES[entity]
         plain, total = records.page(IOT, token, entity)
-        assert {row["house_id"] for row in plain} <= {MAPLE, OAK}, (entity, plain[:3])
+        assert {row["house_id"] for row in plain} <= acme_houses, (entity, plain[:3])
         assert {row.get("tenant_id") for row in plain} <= {ACME, None}, (entity, plain[:3])
         assert made["maple"][entity] in {row[key] for row in plain}, entity  # positive half
         rows, named_total = records.page(IOT, token, entity, tenant_id=SUNRISE)
-        assert {row["house_id"] for row in rows} <= {MAPLE, OAK}, (entity, rows[:3])
+        assert {row["house_id"] for row in rows} <= acme_houses, (entity, rows[:3])
         assert named_total == total, (entity, named_total, total)
         assert records.page(IOT, token, entity, house_id=PINE) == ([], 0), entity
 
