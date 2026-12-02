@@ -1,0 +1,71 @@
+---
+config:
+  theme: neutral
+  fontFamily: Arial, sans-serif
+  themeVariables:
+    fontFamily: Arial, sans-serif
+  sequence:
+    mirrorActors: false
+    actorMargin: 14
+    width: 118
+    messageMargin: 16
+    boxMargin: 6
+    noteMargin: 12
+    actorFontSize: 15
+    messageFontSize: 15
+    noteFontSize: 14
+    actorFontFamily: Arial, sans-serif
+    messageFontFamily: Arial, sans-serif
+    noteFontFamily: Arial, sans-serif
+---
+%% Source of c3-seq-records.png
+sequenceDiagram
+  autonumber
+  participant U as Signed-in<br/>user
+  participant R as api/records
+  participant L as PostgresRate<br/>Limiter
+  participant Q as RecordQuery
+  participant I as api/integrity
+  participant B as _run_scan<br/>(background)
+  participant V as integrity_service
+  participant Repo as IntegrityRepo<br/>(PostgreSQL)
+  participant M as MongoDB
+
+  Note over U,Q: Browse records (both requests are rate limited)
+  U->>R: GET /records/detections<br/>?house_id=
+  R->>L: count this caller
+  alt over 60 requests in the minute
+    R-->>U: 429 rate_limited
+  else allowed
+    R->>Q: list(detections, scope, house_id)
+    alt owner asks for a house not in the token
+      Q-->>R: empty, no query
+    else otherwise
+      Q->>M: find ai_detections with the scope filter
+      M-->>Q: rows and total
+      Q-->>R: rows and total
+    end
+    R-->>U: 200 list, empty if<br/>house outside scope
+  end
+  U->>R: GET /records/detections<br/>/{id}
+  R->>Q: get(detections, id, scope)
+  Q->>M: find by id
+  Q-->>R: record, or none if<br/>unknown or outside scope
+  R-->>U: 200 record,<br/>or 404 not_found
+
+  Note over U,I: Integrity check (cloud_staff only)
+  U->>I: POST /integrity-checks (optional ?tenant_id=)
+  I->>Repo: start report, status running
+  alt a check for that tenant is already running
+    I-->>U: 409 check_running
+  else started
+    I-->>U: 202 {report_id, status: running}
+    I->>B: run after the response
+    B->>V: run_checks(tenant_id)
+    V->>M: read clips, detections,<br/>activity, heartbeats
+      V-->>B: findings
+    B->>Repo: store findings, status done (or failed)
+  end
+  U->>I: GET /integrity-reports/{report_id}
+  I->>Repo: get(report_id)
+  I-->>U: 200 {status, findings}

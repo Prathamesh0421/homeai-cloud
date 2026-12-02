@@ -1,0 +1,51 @@
+---
+config:
+  theme: base
+  fontFamily: Verdana, sans-serif
+  themeVariables:
+    fontFamily: Verdana, sans-serif
+    fontSize: 16px
+    lineColor: "#5b6b7f"
+    primaryTextColor: "#111111"
+  flowchart:
+    curve: basis
+    nodeSpacing: 6
+    padding: 8
+    rankSpacing: 80
+    wrappingWidth: 330
+---
+%% Source of c3-partition-overview.png
+flowchart LR
+  root("C3 System Database<br/>Management"):::root
+
+  root --- ai("AI inference sub-service<br/>(FR-C3-01, FR-C3-06)"):::group
+  root --- dict("Data dictionary<br/>(FR-C3-02)"):::group
+  root --- rec("Record browsing<br/>and query (FR-C3-03)"):::group
+  root --- integ("Integrity validation<br/>(FR-C3-04)"):::group
+  root --- seed("Seed and backup<br/>(FR-C3-05)"):::group
+
+  ai --- a1("Worker claim<br/>of queued clips"):::ai
+  ai --- a2("YAMNet run<br/>and label map"):::ai
+  ai --- a3("Hand off to C2"):::ai
+  ai --- a4("On-demand<br/>POST /inference/classify"):::ai
+  ai --- a5("Model versions"):::ai
+  ai --- a6("Test classify"):::ai
+  ai --- a7("Hourly activity rollup<br/>(FR-C3-06)"):::ai
+  ai --- a8("Nightly anomaly score<br/>(FR-C3-06)"):::ai
+
+  dict --- d1("Versioned schema<br/>catalog"):::leaf
+  dict --- d2("Generate and<br/>CSV export"):::leaf
+
+  rec --- r1("Paginated browse<br/>GET /records/{entity}"):::leaf
+  rec --- r2("Permission and<br/>tenant scoping"):::leaf
+
+  integ --- i1("Integrity checks<br/>on MongoDB data"):::leaf
+  integ --- i2("Integrity report"):::leaf
+
+  seed --- s1("Default model;<br/>platform demo seed"):::leaf
+  seed --- s2("Nightly backup<br/>to S3"):::leaf
+
+  classDef root fill:#dde8f6,stroke:#7393bd,stroke-width:1.5px,font-size:19px
+  classDef group fill:#deefe1,stroke:#6fa883,stroke-width:1.5px
+  classDef ai fill:#ebe2f0,stroke:#9b80b0,stroke-width:1.5px
+  classDef leaf fill:#f4ead3,stroke:#c0a567,stroke-width:1.5px

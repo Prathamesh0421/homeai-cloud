@@ -1,0 +1,65 @@
+---
+config:
+  theme: neutral
+  fontFamily: Arial, sans-serif
+  themeVariables:
+    fontFamily: Arial, sans-serif
+  sequence:
+    mirrorActors: false
+    actorMargin: 14
+    width: 118
+    messageMargin: 16
+    boxMargin: 8
+    boxTextMargin: 9
+    noteMargin: 6
+    actorFontSize: 15
+    messageFontSize: 15
+    noteFontSize: 14
+    actorFontFamily: Arial, sans-serif
+    messageFontFamily: Arial, sans-serif
+    noteFontFamily: Arial, sans-serif
+---
+%% Source of c3-seq-classify.png
+sequenceDiagram
+  autonumber
+  participant W as Worker
+  participant E as MediaEventRepo
+  participant P as Classification<br/>Pipeline
+  participant S as S3ClipGateway<br/>(Amazon S3)
+  participant M as YamnetRunner,<br/>LabelMapper
+  participant D as DetectionRepo
+  participant A as activity_service
+  participant H as AlertHandoff<br/>Client
+  participant C as C2<br/>/alerts/evaluate
+
+  W->>E: claim_next
+  E-->>W: claimed clip, or none
+  Note over W,E: No clip: wait 2 s
+  W->>P: classify(clip, model)
+  P->>D: exists_for_media
+  alt no detection stored
+    P->>S: get_bytes(key)
+    S-->>P: clip bytes
+    P->>M: score frames,<br/>apply label map
+    M-->>P: ranked labels
+    P->>D: upsert_by_media
+  else detection already stored
+    P-->>W: DetectionExistsError
+    W->>P: finish_existing(clip)
+    P->>D: get_by_media
+    D-->>P: stored detection
+  end
+  P->>A: roll up hourly count
+  P->>H: hand off detection
+  H->>C: POST with<br/>service JWT
+  Note over A,C: Retry on connection error, timeout,<br/>502, 503, 504 after 2, 4, 8 s
+  alt 200 or 201
+    C-->>H: decision
+    H-->>P: done
+  else other failure, or retries used up
+    H-->>P: pending (not re-sent)
+  end
+  P->>E: mark_analyzed(detection_id,<br/>handoff_status)
+  opt instead, on any error
+    W->>E: mark_failure: queued if<br/>attempts < 3, else failed
+  end
