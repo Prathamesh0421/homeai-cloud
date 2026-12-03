@@ -10,18 +10,21 @@
 import { useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { motion, useReducedMotion } from "motion/react";
-import { Eye, EyeOff, Loader2 } from "lucide-react";
+import { Cloud, Eye, EyeOff, Home, Loader2, Radio, type LucideIcon } from "lucide-react";
 import { useAuth, landingForRole } from "../../auth/AuthProvider";
 import { ApiError } from "../../api/http";
 import { PipelineScene, type Step } from "./PipelineScene";
 
 const DEMO = import.meta.env.VITE_DEMO === "true";
 
-const DEMO_USERS: { label: string; email: string; password: string }[] = DEMO
+/** Shared rotated demo password (A-0); fills the form when a chip is clicked. */
+const DEMO_PASSWORD = "lV0qXWQzp9ERXQ4DwTKLAa1!";
+
+const DEMO_USERS: { label: string; email: string; password: string; icon: LucideIcon }[] = DEMO
   ? [
-      { label: "Cloud staff", email: "ops@homeai.test", password: "Demo!2026" },
-      { label: "House owner", email: "owner.maple@acme.test", password: "Demo!2026" },
-      { label: "IoT staff", email: "iot@acme.test", password: "Demo!2026" },
+      { label: "Cloud staff", email: "ops@homeai.test", password: DEMO_PASSWORD, icon: Cloud },
+      { label: "House owner", email: "owner.maple@acme.test", password: DEMO_PASSWORD, icon: Home },
+      { label: "IoT staff", email: "iot@acme.test", password: DEMO_PASSWORD, icon: Radio },
     ]
   : [];
 
@@ -187,23 +190,34 @@ export default function Login() {
           </button>
 
           {DEMO && (
-            <div className="space-y-2">
-              <p className="text-xs font-medium text-muted">Demo accounts</p>
-              <div className="flex flex-wrap gap-2">
-                {DEMO_USERS.map((u) => (
-                  <button
-                    key={u.label}
-                    type="button"
-                    onClick={() => {
-                      setEmail(u.email);
-                      setPassword(u.password);
-                      setError(null);
-                    }}
-                    className="rounded-full border border-border-strong bg-surface px-3 py-1 text-xs text-ink transition-colors hover:bg-surface-2"
-                  >
-                    {u.label}
-                  </button>
-                ))}
+            <div className="space-y-2.5">
+              <p className="text-xs font-semibold uppercase tracking-wide text-ink/70">
+                Demo accounts
+              </p>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                {DEMO_USERS.map((u) => {
+                  const Icon = u.icon;
+                  return (
+                    <button
+                      key={u.label}
+                      type="button"
+                      onClick={() => {
+                        setEmail(u.email);
+                        setPassword(u.password);
+                        setError(null);
+                      }}
+                      className="group flex items-center gap-2.5 rounded-lg border border-primary/20 bg-primary/[0.06] px-3 py-2.5 text-left transition-all hover:border-primary/40 hover:bg-primary/10 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+                    >
+                      <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-primary text-white shadow-sm transition-transform group-hover:scale-105">
+                        <Icon className="h-4 w-4" aria-hidden="true" />
+                      </span>
+                      <span className="min-w-0">
+                        <span className="block text-xs font-semibold text-ink">{u.label}</span>
+                        <span className="block truncate text-[10px] text-muted">{u.email}</span>
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           )}
