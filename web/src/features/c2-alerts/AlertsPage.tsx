@@ -1,8 +1,7 @@
 /** Alerts list (/alerts): filters, newest first, polls every 15 s (the in-app channel).
  *
- * Polling pauses when the tab is hidden. The header shows a pulsing "Live" dot
- * with "updated Xs ago" instead of a static "Updates every 15 s" string. Rows
- * that arrive in a poll are briefly highlighted.
+ * Polling pauses when the tab is hidden. Live status lives in the AppShell footer.
+ * Rows that arrive in a poll are briefly highlighted.
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -131,22 +130,6 @@ export default function AlertsPage() {
     alerts.isPlaceholderData,
   );
 
-  // "Live · updated Xs ago" indicator (ticker is NOT in aria-live — only "Refreshing…" is).
-  const [updatedAgo, setUpdatedAgo] = useState<number | null>(null);
-  const lastFetchedAt = useRef<number | null>(null);
-  useEffect(() => {
-    if (alerts.isFetching) {
-      lastFetchedAt.current = Date.now();
-      setUpdatedAgo(0);
-    }
-  }, [alerts.isFetching]);
-  useEffect(() => {
-    const t = window.setInterval(() => {
-      if (lastFetchedAt.current !== null) setUpdatedAgo(Math.round((Date.now() - lastFetchedAt.current) / 1000));
-    }, 1000);
-    return () => window.clearInterval(t);
-  }, []);
-
   // Reset baseline when filters/page change so those rows are not treated as "fresh".
   const freshIds = useArrivedIds(alerts.data?.data, JSON.stringify(filters), alerts.isPlaceholderData);
 
@@ -254,26 +237,9 @@ export default function AlertsPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-baseline justify-between">
-        <h1 ref={heading} tabIndex={-1} className="text-2xl font-semibold tracking-tight text-ink focus:outline-none">
-          Alerts
-        </h1>
-        {/* Ticker is not aria-live (would announce every second). "Refreshing…" is live;
-            new critical alerts use the role="alert" banner below. */}
-        <span className="inline-flex items-center gap-1.5 text-xs text-muted">
-          <span className="relative flex h-2 w-2" aria-hidden="true">
-            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-success/60" />
-            <span className="relative inline-flex h-2 w-2 rounded-full bg-success" />
-          </span>
-          {alerts.isFetching ? (
-            <span aria-live="polite">Refreshing…</span>
-          ) : updatedAgo === null ? (
-            <span>Live</span>
-          ) : (
-            <span>Live · updated {updatedAgo}s ago</span>
-          )}
-        </span>
-      </div>
+      <h1 ref={heading} tabIndex={-1} className="text-2xl font-semibold tracking-tight text-ink focus:outline-none">
+        Alerts
+      </h1>
 
       {fresh.length > 0 && (
         <div
