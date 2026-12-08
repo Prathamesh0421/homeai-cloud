@@ -1,13 +1,15 @@
 /** Model Management (/ops/models): registered versions, deployment status, create a version. */
 
 import { useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  type ModelEvaluation,
   type ModelSummary,
   c3Keys,
   createModel,
   getDeployment,
+  getModel,
   listModels,
 } from "../../api/c3";
 import { ApiError } from "../../api/http";
@@ -52,6 +54,14 @@ export default function ModelsPage() {
     queryKey: c3Keys.deployment(),
     queryFn: getDeployment,
     refetchInterval: DEPLOY_POLL_MS,
+  });
+
+  // The deployment poll names the active model by id only; the name and metrics come from its detail.
+  const activeId = (deploy.data?.active_model?.id as string | undefined) ?? "";
+  const active = useQuery({
+    queryKey: c3Keys.model(activeId),
+    queryFn: () => getModel(activeId),
+    enabled: Boolean(activeId),
   });
 
   const columns: Column<ModelSummary>[] = [
@@ -114,7 +124,7 @@ export default function ModelsPage() {
                 ? `${(deploy.data.active_model as Record<string, unknown>).version ?? "—"}`
                 : "none"
             }
-            hint={deploy.data.active_model ? String((deploy.data.active_model as Record<string, unknown>).name ?? "") : "no active model"}
+            hint={deploy.data.active_model ? (active.data?.name ?? "") : "no active model"}
           />
           <KpiTile
             label="Live workers"
@@ -124,6 +134,28 @@ export default function ModelsPage() {
           <KpiTile label="Queue" value={deploy.data.queue.queued} hint={`${deploy.data.queue.processing} processing · ${deploy.data.queue.failed} failed`} />
           <KpiTile label="p95 latency" value={`${deploy.data.p95_latency_ms} ms`} hint={`${deploy.data.throughput_per_min.toFixed(1)}/min`} />
         </div>
+      )}
+
+      {activeId && (
+        <section className="rounded-xl border border-border bg-surface p-4" aria-labelledby="active-performance">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 id="active-performance" className="text-lg font-semibold text-ink">
+              Active model performance
+            </h2>
+            {active.data && (
+              <Link to={`/ops/models/${activeId}`} className="text-sm font-medium text-accent hover:underline">
+                {active.data.name} {active.data.version} details
+              </Link>
+            )}
+          </div>
+          {active.isPending ? (
+            <p className="mt-2 text-sm text-muted">Loading metrics…</p>
+          ) : active.isError ? (
+            <p className="mt-2 text-sm text-danger">Could not load the active model: {active.error.message}</p>
+          ) : (
+            <ActiveMetrics evaluations={active.data.evaluations} />
+          )}
+        </section>
       )}
 
       {models.isPending ? (
@@ -155,6 +187,24 @@ export default function ModelsPage() {
           }}
         />
       )}
+    </div>
+  );
+}
+
+/** Accuracy, macro F1 and latency of the newest evaluation. */
+function ActiveMetrics({ evaluations }: { evaluations: ModelEvaluation[] }) {
+  const finished = (e: ModelEvaluation) => new Date(e.finished_at ?? e.started_at).getTime();
+  const latest = [...evaluations].sort((a, b) => finished(b) - finished(a))[0]?.metrics;
+  if (!latest) return <p className="mt-2 text-sm text-muted">Not evaluated</p>;
+  return (
+    <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+      <KpiTile label="Accuracy" value={percent(latest.accuracy, 1)} hint={latest.dataset} />
+      <KpiTile label="Macro F1" value={percent(latest.macro_f1, 1)} />
+      <KpiTile
+        label="Latency per clip"
+        value={latest.avg_latency_ms === undefined ? "—" : `${latest.avg_latency_ms} ms`}
+        hint={latest.p95_latency_ms === undefined ? undefined : `p95 ${latest.p95_latency_ms} ms`}
+      />
     </div>
   );
 }

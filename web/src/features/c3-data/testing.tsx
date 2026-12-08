@@ -160,7 +160,7 @@ export function modelEvaluation(overrides: Partial<ModelEvaluation> = {}): Model
 
 export function deployment(overrides: Partial<DeploymentStatus> = {}): DeploymentStatus {
   return {
-    active_model: { model_id: "m1", name: "yamnet", version: "1.0.0" },
+    active_model: { id: "m1", version: "1.0.0" },
     workers: [
       {
         worker_id: "host-1",
