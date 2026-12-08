@@ -73,7 +73,7 @@ class ModelCache:
         model_id: str,
         label_map: dict[str, Any],
         *,
-        model_name: str = "yamnet",
+        model_name: str,
         warm_up: bool = True,
     ) -> bool:
         """Make the cache reflect ``model_id`` + ``label_map``.
@@ -103,7 +103,7 @@ class ModelCache:
         model_id: str,
         label_map: dict[str, Any],
         *,
-        model_name: str = "yamnet",
+        model_name: str,
         warm_up: bool = True,
     ) -> tuple[Runner, LabelMapper]:
         """``ensure`` the model and return its runner and mapper as one consistent pair."""
