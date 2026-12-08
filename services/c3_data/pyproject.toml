@@ -25,8 +25,9 @@ dependencies = [
   "APScheduler>=3.10,<4",
   # tensorflow-cpu has no arm64 wheels; plain tensorflow does (CPU-only on Linux arm64, Apple
   # Silicon). amd64 (EC2, CI) keeps tensorflow-cpu.
-  "tensorflow-cpu>=2.15,<3; platform_machine != 'aarch64' and platform_machine != 'arm64'",
-  "tensorflow>=2.15,<3; platform_machine == 'aarch64' or platform_machine == 'arm64'",
+  # Capped at the tested 2.22: tf.lite is deprecated and an untested release could remove it.
+  "tensorflow-cpu>=2.15,<2.23; platform_machine != 'aarch64' and platform_machine != 'arm64'",
+  "tensorflow>=2.15,<2.23; platform_machine == 'aarch64' or platform_machine == 'arm64'",
   "tensorflow-hub>=0.16",
   "numpy>=1.24",
   "soundfile>=0.12",
