@@ -36,11 +36,8 @@ def _install(app, model, classify_result=None, raise_unreadable=False, monkeypat
     app.dependency_overrides[get_session] = fake_session
 
     class _FakeCache:
-        def ensure(self, *a, **k):
-            return True
-
-        runner = object()
-        mapper = object()
+        def checkout(self, *a, **k):
+            return object(), object()
 
     app.dependency_overrides[get_model_cache] = lambda: _FakeCache()
 

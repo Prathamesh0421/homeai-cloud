@@ -17,6 +17,7 @@ from pymongo.database import Database
 from sqlalchemy.orm import Session
 
 from app.api.deps import (
+    checkout_model,
     get_app_settings,
     get_class_names,
     get_mongo,
@@ -184,9 +185,9 @@ def evaluate_model(
         raise ApiError(404, "not_found", "model not found")
 
     cache: ModelCache = request.app.state.model_cache
-    cache.ensure(model.model_id, model.label_map, warm_up=False)
+    runner, _mapper = checkout_model(cache, model, warm_up=False)
     s3 = S3ClipGateway(settings.s3_bucket, settings.aws_region, settings.aws_endpoint)
-    evaluator = ModelEvaluator(s3_get=s3.get_bytes, runner=cache.runner)
+    evaluator = ModelEvaluator(s3_get=s3.get_bytes, runner=runner)
 
     started = datetime.now(UTC)
     metrics = evaluator.evaluate(body.dataset, model.label_map)

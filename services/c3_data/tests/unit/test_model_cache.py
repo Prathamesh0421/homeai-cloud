@@ -1,8 +1,9 @@
-"""C3-04: model cache reloads TF only on model_id change, not on label-map change."""
+"""C3-04: model cache reloads only on model_id change; the model name picks the runner."""
 
 from __future__ import annotations
 
 import app.ml.model_cache as mc
+import pytest
 
 
 class _FakeRunner:
@@ -19,9 +20,14 @@ class _FakeRunner:
         pass
 
 
+class _FakeLiteRunner(_FakeRunner):
+    pass
+
+
 def _patch(monkeypatch):
     _FakeRunner.loads = 0
     monkeypatch.setattr(mc, "YamnetRunner", _FakeRunner)
+    monkeypatch.setattr(mc, "YamnetLiteRunner", _FakeLiteRunner)
     # LabelMapper just needs class_names; the real one is cheap/pure, keep it.
 
 
@@ -52,3 +58,30 @@ def test_model_id_change_reloads_tf(monkeypatch):
     assert reloaded is True
     assert _FakeRunner.loads == 2
     assert cache.model_id == "m2"
+
+
+@pytest.mark.parametrize(
+    ("model_name", "runner_class"), [("yamnet", _FakeRunner), ("yamnet-lite", _FakeLiteRunner)]
+)
+def test_model_name_picks_the_runner(monkeypatch, model_name, runner_class):
+    _patch(monkeypatch)
+    cache = mc.ModelCache("/models")
+    runner, mapper = cache.checkout("m1", {"entries": []}, model_name=model_name, warm_up=False)
+    assert type(runner) is runner_class
+    assert (runner, mapper) == (cache.runner, cache.mapper)
+
+
+def test_unknown_model_name_raises_and_leaves_the_cache_unchanged(monkeypatch):
+    _patch(monkeypatch)
+    cache = mc.ModelCache("/models")
+    cache.ensure("m1", {"version": "1"}, warm_up=False)
+    runner, mapper = cache.runner, cache.mapper
+
+    with pytest.raises(mc.UnknownModelError):
+        cache.ensure("m2", {"version": "2"}, model_name="whisper", warm_up=False)
+
+    assert cache.model_id == "m1"
+    assert cache.label_map == {"version": "1"}
+    assert cache.runner is runner
+    assert cache.mapper is mapper
+    assert _FakeRunner.loads == 1

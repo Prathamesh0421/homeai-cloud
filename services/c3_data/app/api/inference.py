@@ -13,7 +13,13 @@ from homeai_common.pagination import Envelope, data_response
 from pymongo.database import Database
 from sqlalchemy.orm import Session
 
-from app.api.deps import build_pipeline, get_model_cache, get_mongo, get_session
+from app.api.deps import (
+    build_pipeline,
+    checkout_model,
+    get_model_cache,
+    get_mongo,
+    get_session,
+)
 from app.ml.audio import UnreadableClipError
 from app.ml.model_cache import ModelCache
 from app.repositories.media_event_repo import COLLECTION as EV_COLLECTION
@@ -47,9 +53,9 @@ async def test_classify(
     if len(raw) > MAX_UPLOAD_BYTES:
         raise ApiError(413, "payload_too_large", "clip exceeds 20 MB")
 
-    cache.ensure(model.model_id, model.label_map)
+    runner, mapper = checkout_model(cache, model)
     try:
-        result = classify_bytes(raw, cache.runner, cache.mapper, model.label_map)
+        result = classify_bytes(raw, runner, mapper, model.label_map)
     except UnreadableClipError as exc:
         raise ApiError(422, "unreadable_clip", str(exc)) from exc
 
@@ -96,10 +102,10 @@ def classify_stored(
         raise ApiError(404, "not_found", "media event not found")
 
     model_dict = {"model_id": model.model_id, "name": model.name, "version": model.version}
-    cache.ensure(model.model_id, model.label_map, warm_up=False)
+    runner, mapper = checkout_model(cache, model, warm_up=False)
     try:
         detection = pipeline.classify(
-            ev, model_dict, cache.runner, cache.mapper, model.label_map, force=body.force
+            ev, model_dict, runner, mapper, model.label_map, force=body.force
         )
     except DetectionExistsError as exc:
         raise ApiError(409, "already_analyzed", "clip already analyzed; pass force") from exc
