@@ -13,7 +13,12 @@ COPY web/package.json web/package-lock.json ./
 RUN npm ci
 
 # Build the static bundle (tsc -b && vite build -> /web/dist).
+# VITE_* is compile-time: without this, Login's demo-account chips are tree-shaken out
+# (import.meta.env.VITE_DEMO === "true"). Local `npm run build` picks up web/.env.local;
+# the image build has no .env, so bake the demo flag here for the course ALB.
 COPY web/ ./
+ARG VITE_DEMO=true
+ENV VITE_DEMO=$VITE_DEMO
 RUN npm run build
 
 # ---- Stage 2: Caddy serving the SPA and proxying the API -------------------
