@@ -2,7 +2,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { detectionsStats, listModels, recordsQuery } from "../../api/c3";
+import { type ModelSummary, detectionsStats, listModels, recordsQuery } from "../../api/c3";
 import ModelsPage from "./ModelsPage";
 import ModelDetailPage from "./ModelDetailPage";
 import ClassifyPage from "./ClassifyPage";
@@ -120,16 +120,242 @@ describe("ModelsPage", () => {
     expect(await screen.findByTestId("model-detail-route")).toBeInTheDocument();
   });
 
-  it("says the active model is not evaluated when it has no metrics", async () => {
+  // m1 is yamnet (active); m2 is yamnet-lite, with the same version on purpose.
+  const yamnet = model({ model_id: "m1", metrics: { accuracy: 1, macro_f1: 0.5 } });
+  const lite = (overrides: Partial<ModelSummary> = {}) =>
+    model({
+      model_id: "m2",
+      name: "yamnet-lite",
+      status: "evaluated",
+      metrics: { accuracy: 0.875, macro_f1: 0.364 },
+      ...overrides,
+    });
+
+  const worker = (modelId: string, host = "host-1") => ({
+    ...deployment().workers[0],
+    worker_id: host,
+    model_id: modelId,
+    last_heartbeat: new Date().toISOString(),
+  });
+
+  /** A stack whose active model follows POST .../activate; workers report ``workerModels()``. */
+  function stubSwitching(
+    other: ModelSummary,
+    workerModels: (activeId: string) => string[] = (id) => [id],
+    activateReply?: { status: number; body: unknown },
+  ) {
+    let activeId = "m1";
+    return stubFetch({
+      "GET /api/v1/models": () => ({
+        body: {
+          data: [yamnet, other].map((m) =>
+            m.model_id === activeId ? { ...m, status: "active" } : m.status === "active" ? { ...m, status: "retired" } : m,
+          ),
+        },
+      }),
+      "GET /api/v1/models/deployment": () => ({
+        body: {
+          data: deployment({
+            active_model: { id: activeId, version: "1.0.0" },
+            workers: workerModels(activeId).map((id, i) => worker(id, `host-${i}`)),
+          }),
+        },
+      }),
+      "GET /api/v1/models/m1": { body: { data: modelDetail({ ...yamnet, evaluations: [modelEvaluation()] }) } },
+      "GET /api/v1/models/m2": { body: { data: modelDetail({ ...other, evaluations: [] }) } },
+      "POST /api/v1/models/m2/evaluate": { body: { data: evaluationMetrics() } },
+      "POST /api/v1/models/m2/activate": () => {
+        if (activateReply) return activateReply;
+        activeId = "m2";
+        return { body: { data: modelDetail({ ...other, status: "active" }) } };
+      },
+    });
+  }
+
+  const radio = (name: RegExp) => screen.findByRole("radio", { name });
+  const posts = (calls: { method: string; url: string }[]) => calls.filter((c) => c.method === "POST").map((c) => c.url);
+
+  it("shows a switcher with the active model selected", async () => {
+    stubSwitching(lite());
+    renderModels();
+
+    const group = await screen.findByRole("radiogroup", { name: "Choose the active model" });
+    const [first, second] = within(group).getAllByRole("radio");
+    expect(first).toHaveTextContent("yamnet 1.0.0Active");
+    expect(first).toBeChecked();
+    expect(second).toHaveTextContent("yamnet-lite 1.0.0Accuracy 87.5%");
+    expect(second).not.toBeChecked();
+  });
+
+  it("uses friendly status labels in the versions table", async () => {
     stubFetch({
-      "GET /api/v1/models": { body: { data: [model({ model_id: "m1", metrics: null })] } },
-      "GET /api/v1/models/deployment": { body: { data: deployment() } },
-      "GET /api/v1/models/m1": { body: { data: modelDetail({ model_id: "m1", evaluations: [] }) } },
+      "GET /api/v1/models": {
+        body: {
+          data: [
+            yamnet,
+            lite(),
+            lite({ model_id: "m3", version: "2.0.0", status: "registered", metrics: null }),
+            lite({ model_id: "m4", version: "0.9.0", status: "retired" }),
+          ],
+        },
+      },
     });
     renderModels();
 
-    const card = await screen.findByRole("region", { name: "Active model performance" });
-    expect(await within(card).findByText("Not evaluated")).toBeInTheDocument();
+    const table = await screen.findByRole("region", { name: "All versions" });
+    for (const label of ["Active", "Ready", "Not evaluated", "Previous"]) {
+      expect(await within(table).findByText(label)).toBeInTheDocument();
+    }
+  });
+
+  it("moves focus with the arrow keys without switching", async () => {
+    stubSwitching(lite());
+    renderModels();
+    const active = await radio(/^yamnet 1/);
+    const other = await radio(/^yamnet-lite/);
+    await waitFor(() => expect(active).toBeChecked());
+    expect([active.tabIndex, other.tabIndex]).toEqual([0, -1]);
+
+    active.focus();
+    fireEvent.keyDown(active, { key: "ArrowRight" });
+    expect(other).toHaveFocus();
+    expect([active.tabIndex, other.tabIndex]).toEqual([-1, 0]);
+    fireEvent.keyDown(other, { key: "ArrowRight" }); // wraps
+    expect(active).toHaveFocus();
+    fireEvent.keyDown(active, { key: "ArrowLeft" });
+    expect(other).toHaveFocus();
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(active).toBeChecked();
+  });
+
+  it("asks before switching, comparing both models, and does nothing on Cancel", async () => {
+    const { calls } = stubSwitching(lite());
+    renderModels();
+    fireEvent.click(await radio(/^yamnet-lite/));
+
+    const dialog = screen.getByRole("dialog", { name: "Switch to yamnet-lite 1.0.0?" });
+    expect(dialog).toHaveTextContent("Active yamnet 1.0.0: accuracy 100.0%, macro F1 50.0%.");
+    expect(dialog).toHaveTextContent("Candidate yamnet-lite 1.0.0: accuracy 87.5%, macro F1 36.4%.");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(posts(calls)).toEqual([]);
+  });
+
+  it("evaluates an unevaluated model before activating it", async () => {
+    const { calls } = stubSwitching(lite({ status: "registered", metrics: null }));
+    renderModels();
+    const other = await radio(/^yamnet-lite/);
+    expect(other).toHaveTextContent("Not evaluated");
+    fireEvent.click(other);
+
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveTextContent("evaluated first (up to a minute)");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Evaluate and switch" }));
+
+    expect(await screen.findByText("Model switched")).toBeInTheDocument();
+    expect(posts(calls)).toEqual(["/api/v1/models/m2/evaluate", "/api/v1/models/m2/activate"]);
+    expect(await radio(/^yamnet-lite/)).toBeChecked();
+  });
+
+  it("counts workers by model_id and warns when they do not all switch in 60 s", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      // Both versions are 1.0.0: only the model_id says the second worker is still on the old one.
+      stubSwitching(lite(), (activeId) => [activeId, "m1"]);
+      renderModels();
+      fireEvent.click(await radio(/^yamnet-lite/));
+      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Switch" }));
+
+      expect(await screen.findByText("Workers running yamnet-lite 1.0.0: 1 of 2")).toBeInTheDocument();
+      expect(await radio(/^yamnet-lite/)).toBeDisabled();
+
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(await screen.findByText(/^Warning: after 60 s.*yamnet-lite 1.0.0: 1 of 2/)).toBeInTheDocument();
+      expect(screen.queryByText("Model switched")).not.toBeInTheDocument();
+      expect(await radio(/^yamnet-lite/)).toBeEnabled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reports success once every worker is on the new model", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let caughtUp = false;
+      stubSwitching(lite(), (activeId) => [caughtUp ? activeId : "m1"]);
+      renderModels();
+      fireEvent.click(await radio(/^yamnet-lite/));
+      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Switch" }));
+      expect(await screen.findByText("Workers running yamnet-lite 1.0.0: 0 of 1")).toBeInTheDocument();
+
+      caughtUp = true;
+      await vi.advanceTimersByTimeAsync(3_000); // the faster poll while switching
+      expect(await screen.findByText("Workers running yamnet-lite 1.0.0: 1 of 1")).toBeInTheDocument();
+      expect(screen.getByText("Model switched")).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps the previous model selected and shows the API error when activation fails", async () => {
+    stubSwitching(lite(), undefined, {
+      status: 422,
+      body: { error: { code: "validation_error", message: "model must be evaluated before activation" } },
+    });
+    renderModels();
+    fireEvent.click(await radio(/^yamnet-lite/));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Switch" }));
+
+    expect(await screen.findByText("model must be evaluated before activation")).toBeInTheDocument();
+    expect(await radio(/^yamnet 1/)).toBeChecked();
+    expect(await radio(/^yamnet-lite/)).toBeEnabled();
+    expect(screen.queryByText(/Workers running/)).not.toBeInTheDocument();
+  });
+
+  it("shows clips correct, the per-label table and the confusion matrix for the active model", async () => {
+    const metrics = evaluationMetrics(); // diagonal 10 + 4 of 16 clips
+    stubFetch({
+      "GET /api/v1/models": { body: { data: [yamnet] } },
+      "GET /api/v1/models/deployment": { body: { data: deployment() } },
+      "GET /api/v1/models/m1": {
+        body: { data: modelDetail({ ...yamnet, evaluations: [modelEvaluation({ metrics })] }) },
+      },
+    });
+    renderModels();
+
+    expect(await screen.findByText("14 of 16 clips correct")).toBeInTheDocument();
+    expect(screen.getByText(/Tested on 16 clips, eval-v1, evaluated/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "About macro F1" })).toHaveAccessibleDescription(
+      "Labels with no test clips count as 0.",
+    );
+    expect(screen.getByRole("table", { name: /Per-label metrics/i })).toBeInTheDocument();
+    expect(screen.getByRole("table", { name: /Confusion matrix/i })).toBeInTheDocument();
+    expect(screen.getByLabelText("Actual Glass break, predicted Dog bark: 2")).toBeInTheDocument();
+  });
+
+  it("offers Evaluate now when the active model has never been evaluated", async () => {
+    let evaluated = false;
+    const { calls } = stubFetch({
+      "GET /api/v1/models": { body: { data: [model({ model_id: "m1", metrics: null })] } },
+      "GET /api/v1/models/deployment": { body: { data: deployment() } },
+      "GET /api/v1/models/m1": () => ({
+        body: { data: modelDetail({ model_id: "m1", evaluations: evaluated ? [modelEvaluation()] : [] }) },
+      }),
+      "POST /api/v1/models/m1/evaluate": () => {
+        evaluated = true;
+        return { body: { data: evaluationMetrics() } };
+      },
+    });
+    renderModels();
+
+    const section = await screen.findByRole("region", { name: "Latest evaluation" });
+    expect(within(section).getByText("Not evaluated yet")).toBeInTheDocument();
+    expect(within(section).queryByRole("table")).not.toBeInTheDocument();
+    fireEvent.click(within(section).getByRole("button", { name: "Evaluate now" }));
+
+    expect(await screen.findByRole("table", { name: /Confusion matrix/i })).toBeInTheDocument();
+    expect(posts(calls)).toEqual(["/api/v1/models/m1/evaluate"]);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Re-evaluate" })).toHaveFocus());
   });
 
   it("opens a version detail on click", async () => {

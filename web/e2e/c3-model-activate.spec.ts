@@ -30,9 +30,9 @@ interface Model {
 
 const activeModel = (api: APIRequestContext) => call<Model>(api, "GET", "/api/v1/models/active", OPS);
 
-/** The value shown in the Models page's "Active model" tile. */
-const activeTileValue = (page: Page) =>
-  page.getByText("Active model", { exact: true }).locator("..").locator("> div").nth(1);
+/** The small line of the Models page's "Active model" tile, which carries the version. */
+const activeTileVersion = (page: Page) =>
+  page.getByText("Active model", { exact: true }).locator("..").locator("> div").nth(2);
 
 test.describe("C3 model activation", () => {
   let original: Model | undefined;
@@ -58,7 +58,7 @@ test.describe("C3 model activation", () => {
 
     await signIn(page, OPS);
     await page.goto("/ops/models");
-    await expect(activeTileValue(page)).toHaveText(originalVersion);
+    await expect(activeTileVersion(page)).toHaveText(`version ${originalVersion}`);
 
     await page.getByRole("button", { name: "New version" }).click();
     const create = page.getByRole("dialog", { name: "New model version" });
@@ -82,7 +82,7 @@ test.describe("C3 model activation", () => {
 
     // The original version is now retired: its button offers the rollback.
     await page.goto("/ops/models");
-    await expect(activeTileValue(page)).toHaveText(version);
+    await expect(activeTileVersion(page)).toHaveText(`version ${version}`);
     await page.getByRole("button", { name: `${name} ${originalVersion}`, exact: true }).click();
     const rollBack = page.getByRole("button", { name: "Roll back to this version", exact: true });
     await expect(rollBack).toBeEnabled();

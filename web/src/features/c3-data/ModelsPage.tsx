@@ -1,13 +1,15 @@
-/** Model Management (/ops/models): registered versions, deployment status, create a version. */
+/** Model Management (/ops/models): switch the active model, see how it performs, manage versions. */
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  type ModelEvaluation,
+  type EvaluationMetrics,
   type ModelSummary,
+  activateModel,
   c3Keys,
   createModel,
+  evaluateModel,
   getDeployment,
   getModel,
   listModels,
@@ -15,6 +17,7 @@ import {
 import { ApiError } from "../../api/http";
 import {
   Button,
+  ConfirmDialog,
   DataTable,
   EmptyState,
   ErrorState,
@@ -23,9 +26,30 @@ import {
   type Column,
 } from "../../shared";
 import { labelText, percent, relativeTime, workerIsStale } from "./format";
-import { useDialogFocus } from "./a11y";
+import { useDialogFocus, useFocusRequest } from "./a11y";
+import { activationMessage, correctClips, newestFirst } from "./evaluation";
+import { ConfusionMatrix, PerLabelTable } from "./EvaluationViews";
+import { ModelSwitcher } from "./ModelSwitcher";
 
 const DEPLOY_POLL_MS = 10_000;
+// While a switch waits for the workers to pick up the new model.
+const SWITCH_POLL_MS = 3_000;
+const SWITCH_TIMEOUT_MS = 60_000;
+
+/** How the model statuses read on this page. */
+const STATUS_LABEL: Record<string, string> = {
+  active: "Active",
+  evaluated: "Ready",
+  registered: "Not evaluated",
+  retired: "Previous",
+};
+
+interface Switch {
+  target: ModelSummary;
+  phase: "evaluating" | "activating" | "waiting" | "done" | "timeout";
+  /** Live workers on the target model, taken when the switch finished or timed out. */
+  workers?: { onTarget: number; total: number };
+}
 
 const STATUS_TONE: Record<string, string> = {
   active: "bg-success-soft text-success border-success/30",
@@ -38,7 +62,7 @@ function StatusBadge({ status }: { status: string }) {
   const tone = STATUS_TONE[status] ?? STATUS_TONE.registered;
   return (
     <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium ${tone}`}>
-      {labelText(status)}
+      {STATUS_LABEL[status] ?? labelText(status)}
     </span>
   );
 }
@@ -47,22 +71,126 @@ export default function ModelsPage() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const toasts = useToasts();
+  const { push } = toasts;
+  const requestFocus = useFocusRequest();
   const [showCreate, setShowCreate] = useState(false);
+  const [candidate, setCandidate] = useState<ModelSummary | null>(null);
+  const [switching, setSwitching] = useState<Switch | null>(null);
+  const switcherRef = useRef<HTMLDivElement>(null);
+  const evaluateRef = useRef<HTMLSpanElement>(null);
+
+  const waiting = switching?.phase === "waiting";
+  const busy = waiting || switching?.phase === "evaluating" || switching?.phase === "activating";
 
   const models = useQuery({ queryKey: c3Keys.models(), queryFn: listModels });
   const deploy = useQuery({
     queryKey: c3Keys.deployment(),
     queryFn: getDeployment,
-    refetchInterval: DEPLOY_POLL_MS,
+    refetchInterval: waiting ? SWITCH_POLL_MS : DEPLOY_POLL_MS,
+    // Keep counting workers if the tab is hidden, or the switch would wrongly time out.
+    refetchIntervalInBackground: waiting,
   });
 
   // The deployment poll names the active model by id only; the name and metrics come from its detail.
-  const activeId = (deploy.data?.active_model?.id as string | undefined) ?? "";
+  const activeId =
+    (deploy.data?.active_model?.id as string | undefined) ??
+    models.data?.find((m) => m.status === "active")?.model_id ??
+    "";
+  const activeSummary = models.data?.find((m) => m.model_id === activeId);
   const active = useQuery({
     queryKey: c3Keys.model(activeId),
     queryFn: () => getModel(activeId),
     enabled: Boolean(activeId),
   });
+  const latest = newestFirst(active.data?.evaluations ?? [])[0]?.metrics;
+
+  // Someone else may have switched models: the list's statuses are then out of date.
+  const seenActiveId = useRef(activeId);
+  useEffect(() => {
+    if (seenActiveId.current && seenActiveId.current !== activeId) {
+      qc.invalidateQueries({ queryKey: c3Keys.models() });
+    }
+    seenActiveId.current = activeId;
+  }, [activeId, qc]);
+
+  const liveWorkers = useMemo(
+    () => (deploy.data?.workers ?? []).filter((w) => !workerIsStale(w.last_heartbeat)),
+    [deploy.data],
+  );
+
+  // Compared by model_id: two models can carry the same version.
+  const onTarget = switching ? liveWorkers.filter((w) => w.model_id === switching.target.model_id).length : 0;
+  const arrived =
+    waiting && activeId === switching?.target.model_id && liveWorkers.length > 0 && onTarget === liveWorkers.length;
+  const counts = useRef({ onTarget: 0, total: 0 });
+  counts.current = { onTarget, total: liveWorkers.length };
+
+  const focusSwitcher = () => switcherRef.current?.querySelector<HTMLElement>('[aria-checked="true"]');
+
+  useEffect(() => {
+    if (!arrived) return;
+    setSwitching((s) => s && { ...s, phase: "done", workers: counts.current });
+    push({ tone: "success", message: "Model switched" });
+    requestFocus(focusSwitcher);
+  }, [arrived, push, requestFocus]);
+
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = window.setTimeout(() => {
+      setSwitching((s) => s && { ...s, phase: "timeout", workers: counts.current });
+      push({ tone: "warning", message: "The model is active, but not every worker has picked it up yet." });
+      requestFocus(focusSwitcher);
+    }, SWITCH_TIMEOUT_MS);
+    return () => window.clearTimeout(timer);
+  }, [waiting, push, requestFocus]);
+
+  function refreshModels() {
+    return Promise.all([
+      qc.invalidateQueries({ queryKey: c3Keys.models() }),
+      qc.invalidateQueries({ queryKey: ["c3", "model"] }),
+      qc.invalidateQueries({ queryKey: c3Keys.deployment() }),
+    ]);
+  }
+
+  async function switchTo(target: ModelSummary) {
+    setCandidate(null);
+    try {
+      if (target.status === "registered") {
+        setSwitching({ target, phase: "evaluating" });
+        await evaluateModel(target.model_id);
+      }
+      setSwitching({ target, phase: "activating" });
+      await activateModel(target.model_id);
+    } catch (error) {
+      setSwitching(null);
+      push({ tone: "error", message: error instanceof ApiError ? error.message : "Could not switch models." });
+      requestFocus(focusSwitcher);
+      await refreshModels(); // the evaluation may have succeeded before the activation failed
+      return;
+    }
+    setSwitching({ target, phase: "waiting" });
+    await refreshModels();
+  }
+
+  const evaluate = useMutation({
+    mutationFn: (modelId: string) => evaluateModel(modelId),
+    onSuccess: async () => {
+      await refreshModels();
+      push({ tone: "success", message: "Evaluation complete" });
+    },
+    onError: (error) => push({ tone: "error", message: error instanceof ApiError ? error.message : "Evaluation failed." }),
+    onSettled: () => requestFocus(() => evaluateRef.current?.querySelector("button")),
+  });
+
+  function evaluateButton(label: string) {
+    return (
+      <span ref={evaluateRef} className="inline-block">
+        <Button variant="secondary" onClick={() => evaluate.mutate(activeId)} disabled={evaluate.isPending || busy}>
+          {evaluate.isPending ? "Evaluating…" : label}
+        </Button>
+      </span>
+    );
+  }
 
   const columns: Column<ModelSummary>[] = [
     {
@@ -102,29 +230,42 @@ export default function ModelsPage() {
     },
   ];
 
-  const liveWorkers = useMemo(
-    () => (deploy.data?.workers ?? []).filter((w) => !workerIsStale(w.last_heartbeat)),
-    [deploy.data],
-  );
-
   return (
     <div className="space-y-5">
       <div className="flex items-baseline justify-between">
-        <h1 className="text-2xl font-semibold tracking-tight text-ink">Models</h1>
-        <Button onClick={() => setShowCreate(true)}>New version</Button>
+        <h1 className="text-2xl font-semibold tracking-tight text-ink">Model Management</h1>
+        <Button variant="secondary" onClick={() => setShowCreate(true)}>
+          New version
+        </Button>
       </div>
+
+      {models.data && models.data.length > 0 && (
+        <div className="space-y-2">
+          <ModelSwitcher
+            models={models.data}
+            activeId={activeId}
+            disabled={busy}
+            onPick={setCandidate}
+            groupRef={switcherRef}
+          />
+          {/* A finished switch's banner goes once someone else changes the model. */}
+          {switching && (busy || activeId === switching.target.model_id) && (
+            <SwitchBanner state={switching} live={counts.current} />
+          )}
+        </div>
+      )}
 
       {/* Deployment status KPIs */}
       {deploy.data && (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <KpiTile
             label="Active model"
-            value={
+            value={deploy.data.active_model ? (activeSummary?.name ?? active.data?.name ?? "—") : "none"}
+            hint={
               deploy.data.active_model
-                ? `${(deploy.data.active_model as Record<string, unknown>).version ?? "—"}`
-                : "none"
+                ? `version ${(deploy.data.active_model.version as string | undefined) ?? "—"}`
+                : "no active model"
             }
-            hint={deploy.data.active_model ? (active.data?.name ?? "") : "no active model"}
           />
           <KpiTile
             label="Live workers"
@@ -137,7 +278,7 @@ export default function ModelsPage() {
       )}
 
       {activeId && (
-        <section className="rounded-xl border border-border bg-surface p-4" aria-labelledby="active-performance">
+        <section className="space-y-3 rounded-xl border border-border bg-surface p-4" aria-labelledby="active-performance">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h2 id="active-performance" className="text-lg font-semibold text-ink">
               Active model performance
@@ -149,15 +290,54 @@ export default function ModelsPage() {
             )}
           </div>
           {active.isPending ? (
-            <p className="mt-2 text-sm text-muted">Loading metrics…</p>
+            <p className="text-sm text-muted">Loading metrics…</p>
           ) : active.isError ? (
-            <p className="mt-2 text-sm text-danger">Could not load the active model: {active.error.message}</p>
+            <p className="text-sm text-danger">Could not load the active model: {active.error.message}</p>
+          ) : !latest ? (
+            <p className="text-sm text-muted">Not evaluated</p>
           ) : (
-            <ActiveMetrics evaluations={active.data.evaluations} />
+            <>
+              <ActiveMetrics metrics={latest} />
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-sm text-muted">
+                  Tested on {latest.n_clips ?? "—"} clips, {latest.dataset}, evaluated{" "}
+                  <time dateTime={latest.evaluated_at} title={new Date(latest.evaluated_at).toLocaleString()}>
+                    {relativeTime(latest.evaluated_at)}
+                  </time>
+                </p>
+                {evaluateButton("Re-evaluate")}
+              </div>
+            </>
           )}
         </section>
       )}
 
+      {active.data && (
+        <section className="space-y-3" aria-labelledby="latest-evaluation">
+          <h2 id="latest-evaluation" className="text-lg font-semibold text-ink">
+            Latest evaluation
+          </h2>
+          {latest ? (
+            <>
+              <PerLabelTable metrics={latest} />
+              <ConfusionMatrix metrics={latest} />
+            </>
+          ) : (
+            <div className="space-y-3 text-center">
+              <EmptyState
+                title="Not evaluated yet"
+                description="Evaluate the active model to see per-label metrics and a confusion matrix."
+              />
+              {evaluateButton("Evaluate now")}
+            </div>
+          )}
+        </section>
+      )}
+
+      <section className="space-y-3" aria-labelledby="all-versions">
+        <h2 id="all-versions" className="text-lg font-semibold text-ink">
+          All versions
+        </h2>
       {models.isPending ? (
         <div className="py-8 text-center text-sm text-muted">Loading models…</div>
       ) : models.isError ? (
@@ -174,6 +354,24 @@ export default function ModelsPage() {
       ) : (
         <DataTable columns={columns} rows={models.data} rowKey={(m) => m.model_id} onRowClick={(m) => navigate(`/ops/models/${m.model_id}`)} />
       )}
+      </section>
+
+      <ConfirmDialog
+        open={candidate !== null}
+        title={candidate ? `Switch to ${candidate.name} ${candidate.version}?` : ""}
+        message={
+          candidate
+            ? activationMessage(candidate, activeSummary, {
+                describe: (m) => `${m.name} ${m.version}`,
+                retiredWord: "previous",
+                evaluateFirst: candidate.status === "registered",
+              })
+            : ""
+        }
+        confirmLabel={candidate?.status === "registered" ? "Evaluate and switch" : "Switch"}
+        onConfirm={() => candidate && switchTo(candidate)}
+        onCancel={() => setCandidate(null)}
+      />
 
       {showCreate && (
         <CreateVersionDialog
@@ -191,19 +389,71 @@ export default function ModelsPage() {
   );
 }
 
-/** Accuracy, macro F1 and latency of the newest evaluation. */
-function ActiveMetrics({ evaluations }: { evaluations: ModelEvaluation[] }) {
-  const finished = (e: ModelEvaluation) => new Date(e.finished_at ?? e.started_at).getTime();
-  const latest = [...evaluations].sort((a, b) => finished(b) - finished(a))[0]?.metrics;
-  if (!latest) return <p className="mt-2 text-sm text-muted">Not evaluated</p>;
+/** Progress of a model switch. */
+function SwitchBanner({ state, live }: { state: Switch; live: { onTarget: number; total: number } }) {
+  const name = `${state.target.name} ${state.target.version}`;
+  const workers = state.workers ?? live;
+  const count = `Workers running ${name}: ${workers.onTarget} of ${workers.total}`;
+  const text = {
+    evaluating: `Evaluating ${name} (up to a minute)…`,
+    activating: `Activating ${name}…`,
+    waiting: count,
+    done: count,
+    timeout: `Warning: after ${SWITCH_TIMEOUT_MS / 1000} s, not every worker has switched. ${count}`,
+  }[state.phase];
+  const tone = {
+    done: "border-success/30 bg-success-soft text-success",
+    timeout: "border-warning/30 bg-warning-soft text-warning",
+  }[state.phase as "done" | "timeout"];
   return (
-    <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
-      <KpiTile label="Accuracy" value={percent(latest.accuracy, 1)} hint={latest.dataset} />
-      <KpiTile label="Macro F1" value={percent(latest.macro_f1, 1)} />
+    <p role="status" className={`rounded-lg border px-3.5 py-2 text-sm ${tone ?? "border-border bg-surface text-ink"}`}>
+      {text}
+    </p>
+  );
+}
+
+/** A small "i" that shows ``text`` on hover or keyboard focus. */
+function InfoTip({ label, text }: { label: string; text: string }) {
+  const id = useId();
+  return (
+    <span className="group absolute right-3 top-3">
+      <button
+        type="button"
+        aria-label={label}
+        aria-describedby={id}
+        className="h-5 w-5 rounded-full border border-border-strong text-xs text-muted focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+      >
+        i
+      </button>
+      <span
+        id={id}
+        role="tooltip"
+        className="invisible absolute right-0 top-6 z-10 w-56 rounded-md border border-border bg-surface px-3 py-2 text-left text-xs text-ink shadow-pop group-focus-within:visible group-hover:visible"
+      >
+        {text}
+      </span>
+    </span>
+  );
+}
+
+/** Accuracy, macro F1 and latency of the newest evaluation. */
+function ActiveMetrics({ metrics }: { metrics: EvaluationMetrics }) {
+  const clips = correctClips(metrics);
+  return (
+    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+      <KpiTile
+        label="Accuracy"
+        value={percent(metrics.accuracy, 1)}
+        hint={clips ? `${clips.correct} of ${clips.total} clips correct` : undefined}
+      />
+      <div className="relative [&>div:first-child]:h-full">
+        <KpiTile label="Macro F1" value={percent(metrics.macro_f1, 1)} />
+        <InfoTip label="About macro F1" text="Labels with no test clips count as 0." />
+      </div>
       <KpiTile
         label="Latency per clip"
-        value={latest.avg_latency_ms === undefined ? "—" : `${latest.avg_latency_ms} ms`}
-        hint={latest.p95_latency_ms === undefined ? undefined : `p95 ${latest.p95_latency_ms} ms`}
+        value={metrics.avg_latency_ms === undefined ? "—" : `${metrics.avg_latency_ms} ms`}
+        hint={metrics.p95_latency_ms === undefined ? undefined : `p95 ${metrics.p95_latency_ms} ms`}
       />
     </div>
   );
