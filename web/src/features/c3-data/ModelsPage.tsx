@@ -233,7 +233,7 @@ export default function ModelsPage() {
   return (
     <div className="space-y-5">
       <div className="flex items-baseline justify-between">
-        <h1 className="text-2xl font-semibold tracking-tight text-ink">Models</h1>
+        <h1 className="text-2xl font-semibold tracking-tight text-ink">Model Management</h1>
         <Button variant="secondary" onClick={() => setShowCreate(true)}>
           New version
         </Button>

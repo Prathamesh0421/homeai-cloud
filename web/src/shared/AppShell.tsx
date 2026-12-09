@@ -59,7 +59,7 @@ const NAV: NavItem[] = [
   { to: "/home/settings", label: "Services & settings", icon: Settings, roles: ["house_owner", "cloud_staff"], group: "configure" },
   { to: "/iot/houses", label: "Houses & rooms", icon: Building2, roles: ["iot_staff", "cloud_staff"], group: "configure" },
   { to: "/ops/alert-rules", label: "Alert rules", icon: SlidersHorizontal, roles: ["cloud_staff"], group: "configure" },
-  { to: "/ops/models", label: "Models", icon: Cpu, roles: ["cloud_staff"], group: "configure" },
+  { to: "/ops/models", label: "Model Management", icon: Cpu, roles: ["cloud_staff"], group: "configure" },
   { to: "/ops/classify", label: "Test classify", icon: AudioLines, roles: ["cloud_staff"], group: "configure" },
   // Admin
   { to: "/ops/tenants", label: "Tenants & users", icon: Users, roles: ["cloud_staff"], group: "admin" },
