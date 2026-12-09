@@ -115,7 +115,8 @@ resource "aws_autoscaling_group" "api" {
   desired_capacity          = var.api_asg_desired
   vpc_zone_identifier       = local.public_subnet_ids
   health_check_type         = "ELB"
-  health_check_grace_period = 300
+  # ECR pulls + compose (incl. mongo) on a cold host often exceed 5 minutes.
+  health_check_grace_period = 900
   target_group_arns         = [aws_lb_target_group.api.arn]
 
   launch_template {
@@ -150,7 +151,7 @@ resource "aws_autoscaling_group" "worker" {
   vpc_zone_identifier = local.public_subnet_ids
   # Workers are not behind the ALB; EC2 health only.
   health_check_type         = "EC2"
-  health_check_grace_period = 300
+  health_check_grace_period = 900
 
   launch_template {
     id      = aws_launch_template.worker[0].id
