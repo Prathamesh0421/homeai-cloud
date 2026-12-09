@@ -41,6 +41,13 @@ COPY scripts/download_yamnet.py /opt/download_yamnet.py
 RUN python /opt/download_yamnet.py --target "$C3_MODEL_DIR" \
     && rm -rf /tmp/tfhub
 
+# YAMNet Lite (TFLite), pinned by checksum. It reuses the class map CSV downloaded above.
+RUN mkdir -p "$C3_MODEL_DIR/yamnet-lite" \
+    && wget -q https://storage.googleapis.com/mediapipe-models/audio_classifier/yamnet/float32/1/yamnet.tflite \
+        -O "$C3_MODEL_DIR/yamnet-lite/yamnet.tflite" \
+    && echo "4d8b4a53282dc83ef04e3e7dbc4fbc98082e34e44ed798e16c3a0cdd4c584faf  $C3_MODEL_DIR/yamnet-lite/yamnet.tflite" \
+        | sha256sum -c -
+
 # Application code last.
 COPY services/c3_data ./
 

@@ -53,7 +53,7 @@ def test_real_yamnet_on_demo_clip(clip, expected):
 
     label_map = _load_seed_label_map()
     cache = ModelCache(str(MODEL_DIR))
-    cache.ensure("yamnet-1.0.0", label_map, warm_up=False)
+    cache.ensure("yamnet-1.0.0", label_map, model_name="yamnet", warm_up=False)
 
     raw = (CLIPS / clip).read_bytes()
     result = classify_bytes(raw, cache.runner, cache.mapper, label_map)

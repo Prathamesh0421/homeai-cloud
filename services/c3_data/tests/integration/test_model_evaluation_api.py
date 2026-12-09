@@ -29,8 +29,10 @@ class _EmptyMongo:
 class _FakeCache:
     runner = object()
 
-    def ensure(self, _model_id, _label_map, *, warm_up):
+    def checkout(self, _model_id, _label_map, *, model_name, warm_up):
+        assert model_name
         assert warm_up is False
+        return self.runner, None
 
 
 class _FakeEvaluator:

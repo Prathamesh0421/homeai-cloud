@@ -92,17 +92,18 @@ class Worker:
         model = _active_model_dict(self.settings)
         if model is None:
             return
-        if self._model is None or model["model_id"] != self._model["model_id"]:
-            self.cache.ensure(model["model_id"], model["label_map"], warm_up=True)
-            self._model = model
+        changed = self._model is None or model["model_id"] != self._model["model_id"]
+        # Same model id: this only refreshes the label map, without a reload.
+        runner, mapper = self.cache.checkout(
+            model["model_id"], model["label_map"], model_name=model["name"], warm_up=changed
+        )
+        # One assignment, so a clip is never scored by one model and recorded as another.
+        self._model = model | {"runner": runner, "mapper": mapper}
+        if changed:
             logger.info(
                 "active model loaded",
                 extra={"model_id": model["model_id"], "version": model["version"]},
             )
-        else:
-            # Same model id: refresh the label map in the cache without a TF reload.
-            self.cache.ensure(model["model_id"], model["label_map"], warm_up=False)
-            self._model = model
 
     # -- heartbeat ----------------------------------------------------------
     def write_heartbeat(self) -> None:
@@ -142,8 +143,8 @@ class Worker:
                 detection = self.pipeline.classify(
                     ev,
                     model,
-                    self.cache.runner,
-                    self.cache.mapper,
+                    model["runner"],
+                    model["mapper"],
                     model["label_map"],
                 )
             except DetectionExistsError:

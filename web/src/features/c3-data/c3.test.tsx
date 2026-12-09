@@ -93,6 +93,45 @@ describe("ModelsPage", () => {
     expect(screen.getByText("all healthy")).toBeInTheDocument();
   });
 
+  it("shows the active model's newest evaluation, linked to its detail page", async () => {
+    const older = modelEvaluation({
+      evaluation_id: "e-old",
+      finished_at: "2026-06-01T12:00:00Z",
+      metrics: evaluationMetrics({ accuracy: 0.5, macro_f1: 0.4 }),
+    });
+    const newest = modelEvaluation({
+      metrics: evaluationMetrics({ accuracy: 0.875, macro_f1: 0.364, avg_latency_ms: 115, p95_latency_ms: 146 }),
+    });
+    stubFetch({
+      "GET /api/v1/models": { body: { data: [model({ model_id: "m1" })] } },
+      "GET /api/v1/models/deployment": { body: { data: deployment() } },
+      "GET /api/v1/models/m1": {
+        body: { data: modelDetail({ model_id: "m1", name: "yamnet-lite", evaluations: [older, newest] }) },
+      },
+    });
+    renderModels();
+
+    const card = await screen.findByRole("region", { name: "Active model performance" });
+    expect(await within(card).findByText("87.5%")).toBeInTheDocument();
+    expect(within(card).getByText("36.4%")).toBeInTheDocument();
+    expect(within(card).getByText("115 ms")).toBeInTheDocument();
+    expect(within(card).queryByText("50.0%")).not.toBeInTheDocument();
+    fireEvent.click(within(card).getByRole("link", { name: "yamnet-lite 1.0.0 details" }));
+    expect(await screen.findByTestId("model-detail-route")).toBeInTheDocument();
+  });
+
+  it("says the active model is not evaluated when it has no metrics", async () => {
+    stubFetch({
+      "GET /api/v1/models": { body: { data: [model({ model_id: "m1", metrics: null })] } },
+      "GET /api/v1/models/deployment": { body: { data: deployment() } },
+      "GET /api/v1/models/m1": { body: { data: modelDetail({ model_id: "m1", evaluations: [] }) } },
+    });
+    renderModels();
+
+    const card = await screen.findByRole("region", { name: "Active model performance" });
+    expect(await within(card).findByText("Not evaluated")).toBeInTheDocument();
+  });
+
   it("opens a version detail on click", async () => {
     stubFetch({
       "GET /api/v1/models": { body: { data: [model()] } },

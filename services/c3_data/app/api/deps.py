@@ -7,7 +7,9 @@ from homeai_common import db, mongo
 from homeai_common.errors import ApiError
 from pymongo.database import Database
 
-from app.ml.model_cache import ModelCache
+from app.ml.label_mapper import LabelMapper
+from app.ml.model_cache import ModelCache, Runner, UnknownModelError
+from app.models.orm import MlModel
 from app.settings import Settings
 
 # Read/write session as c3_app.
@@ -22,6 +24,18 @@ def get_app_settings(request: Request) -> Settings:
 def get_model_cache(request: Request) -> ModelCache:
     """Process-level YAMNet + label-map cache, built once in ``create_app``."""
     return request.app.state.model_cache
+
+
+def checkout_model(
+    cache: ModelCache, model: MlModel, *, warm_up: bool = True
+) -> tuple[Runner, LabelMapper]:
+    """The runner and mapper for ``model``, or 422 if its name has no runner."""
+    try:
+        return cache.checkout(
+            model.model_id, model.label_map, model_name=model.name, warm_up=warm_up
+        )
+    except UnknownModelError as exc:
+        raise ApiError(422, "validation_error", str(exc)) from exc
 
 
 def get_class_names(request: Request) -> list[str]:
