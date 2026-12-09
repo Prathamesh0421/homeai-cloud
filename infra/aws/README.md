@@ -208,7 +208,18 @@ terraform apply -var='enable_https_listener=true' -var='enable_acm_validation_wa
 
 ## Rolling refresh (new image / user-data)
 
-After CI pushes a new `:main` (or change `ecr_image_tag` + apply):
+After CI pushes a new `:main` (or change `ecr_image_tag` + apply), refresh **API
+first**, wait until ALB targets are healthy, then refresh the **worker** (so c3-data
+migrations that run on API boot finish before workers resume classification).
+
+If ASGs were scaled to zero (`min/max/desired=0`), restore capacity before refresh:
+
+```bash
+aws autoscaling update-auto-scaling-group --auto-scaling-group-name homeai-prod-api \
+  --min-size 1 --max-size 3 --desired-capacity 1 --region us-west-2
+aws autoscaling update-auto-scaling-group --auto-scaling-group-name homeai-prod-worker \
+  --min-size 0 --max-size 2 --desired-capacity 1 --region us-west-2
+```
 
 ```bash
 API_ASG=$(terraform output -raw api_asg_name)
@@ -219,6 +230,9 @@ aws autoscaling start-instance-refresh \
   --preferences MinHealthyPercentage=50,InstanceWarmup=300 \
   --region us-west-2
 
+# Wait until ALB target health is healthy:
+# aws elbv2 describe-target-health --target-group-arn "$(terraform output -raw api_target_group_arn)"
+
 aws autoscaling start-instance-refresh \
   --auto-scaling-group-name "$WORKER_ASG" \
   --preferences MinHealthyPercentage=0,InstanceWarmup=300 \
@@ -226,6 +240,27 @@ aws autoscaling start-instance-refresh \
 ```
 
 Or bump the launch template by re-applying after a user-data change (`$Latest`).
+
+Rollback image tag (all six `homeai/*` ECR repos):
+`sha-928fd0d0c5ca96f923e643f428e8f913c6b2a74b` — retag/`ecr_image_tag` + refresh again.
+Do **not** activate alternate models in the Models UI unless the C3 owner asks;
+keep the registered YAMNet active after a Lite-capable image lands.
+
+### Teammate IAM — `homeai-renuka` (C3)
+
+Managed in Terraform (`terraform/team_iam.tf`, inline policy `homeai-observe-scale`).
+She can run the API→worker refresh herself without Mohit:
+
+| Allowed | Not granted |
+|---|---|
+| `autoscaling:Describe*`, `StartInstanceRefresh`, `CancelInstanceRefresh`, `RollbackInstanceRefresh` on `homeai-prod-api` / `homeai-prod-worker` | Destroy ASG / ALB / terraform destroy |
+| `SetDesiredCapacity`, `UpdateAutoScalingGroup` on those two ASGs | IAM admin / create users |
+| `elasticloadbalancing:Describe*` (target health) | Unrestricted `ec2:TerminateInstances` |
+| `ecr:Describe*`, `ListImages`, pull-related describe helpers | `ecr:PutImage` (CI OIDC role only) |
+| CloudWatch / logs read (plus existing `CloudWatchReadOnlyAccess`) | Full Secrets write |
+
+Separate inline policy `homeai-secrets-backup-ssm` (secrets read `homeai/*`, S3 backup
+prefix, SSM session) is unchanged and still console-owned until imported.
 
 ## Scale for the demo
 
