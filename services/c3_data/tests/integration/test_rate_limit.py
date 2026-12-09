@@ -128,7 +128,7 @@ def test_migration_round_trip_on_scratch_database(pg_engine, monkeypatch):
     cfg.set_main_option("script_location", str(SERVICE_DIR / "alembic"))
     try:
         command.upgrade(cfg, "head")
-        command.downgrade(cfg, "-1")
+        command.downgrade(cfg, "0002")  # below 0003, which creates the table
         scratch = create_engine(scratch_url, future=True)
         try:
             with scratch.connect() as conn:
