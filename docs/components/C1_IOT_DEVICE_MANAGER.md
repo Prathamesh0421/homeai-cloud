@@ -34,6 +34,8 @@ CREATE TABLE c1.houses (
   tenant_id     UUID NOT NULL,
   name          VARCHAR(80)  NOT NULL,
   address       VARCHAR(200),
+  latitude      DOUBLE PRECISION,                   -- [D5 addition] map pin, migration 0002:
+  longitude     DOUBLE PRECISION,                   --   ±90 / ±180, both set or both null
   timezone      VARCHAR(40)  NOT NULL,              -- IANA, validated with zoneinfo
   owner_user_id UUID,                               -- informational; access comes from C4 users.house_ids
   created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -101,9 +103,9 @@ Access legend: **S** = iot_staff (own tenant) or cloud_staff (any tenant), **O**
 | Method & path | Access | Request | Response / rules |
 |---|---|---|---|
 | `GET /houses` | S, O | `page`, `page_size`, `tenant_id` (cloud_staff only), `q` (name contains) | owners see only `house_ids`; excludes deleted |
-| `POST /houses` | S | `{name, address?, timezone, owner_user_id?, tenant_id? (cloud_staff required), house_id? (DEMO_MODE only)}` | 201 House; 422 `validation_error` for a bad timezone or a duplicate name in the tenant (field `name`) |
+| `POST /houses` | S | `{name, address?, latitude?, longitude?, timezone, owner_user_id?, tenant_id? (cloud_staff required), house_id? (DEMO_MODE only)}` | 201 House; 422 `validation_error` for a bad timezone or a duplicate name in the tenant (field `name`), a coordinate out of range, or one coordinate without the other (field = the missing one) |
 | `GET /houses/{id}` | S, O | — | House + `room_count`, `feed_count` |
-| `PATCH /houses/{id}` | S | any of `name, address, timezone, owner_user_id` | 200 |
+| `PATCH /houses/{id}` | S | any of `name, address, latitude, longitude, timezone, owner_user_id` | 200; the resulting pin must still be both-or-neither (send both `null` to clear it) |
 | `DELETE /houses/{id}` | S | — | 409 `house_not_empty` if any feed `is_enabled`; else set `deleted_at`, 204 |
 | `GET /houses/{id}/rooms` | S, O | — | list (no paging needed, ≤ 50) |
 | `POST /houses/{id}/rooms` | S | `{name, room_type}` | 201 Room |
@@ -184,9 +186,9 @@ scripts/device_sim.py (repo root scripts/)  # --feed-id --interval 20 --clips de
 |---|---|---|
 | **Camera Feed Manager** `/iot/feeds` | FilterBar (house, room, kind, status), "+ Add feed" opens FormPanel (name, kind, house, room, interval 5–3600, sensitivity, network label; note "connectivity is recorded, not measured"), DataTable (Name, Room, Kind, Status chip, Connectivity dot+label+age, Enabled), row click → detail | `GET /houses`, `GET /houses/{id}/rooms`, `GET/POST /feeds` |
 | **Feed Detail** `/iot/feeds/:id` | Header with status chips; ActionBar: Enable/Disable (disabled with tooltip if no room), Edit config, Archive (confirm); Config form; Versions table with Restore; **Upload clip** card (file + captured_at default now + optional client id) for the demo; Recent clips with ClipPlayer and clip status | feed endpoints, `POST /ingest/clip`, `GET /clips?feed_id=` |
-| **Houses and Rooms** `/iot/houses` | Houses table (+ add/edit/delete with 409 messages); expandable rooms list with add/rename/delete | house/room endpoints |
+| **Houses and Rooms** `/iot/houses` | Map of the houses (click a pin to open its rooms) [D5 addition]; houses table (+ add/edit/delete with 409 messages, location picker: coordinates, click/drag on the map, or the browser's current position); expandable rooms list with add/rename/delete | house/room endpoints |
 | **Clip Library** `/iot/clips`, `/home/clips` | FilterBar (house, feed, status, date range); table (time, feed, room, kind, size, status, top label); play button | `GET /clips`, playback URL |
-| **My Feeds** `/home/feeds` | Read-only feed cards for the owner's houses with connectivity | `GET /feeds` |
+| **My Feeds** `/home/feeds` | "Where your home is" map of the owner's pinned houses [D5 addition]; read-only feed cards for the owner's houses with connectivity | `GET /houses`, `GET /feeds` |
 States: loading skeleton, empty ("No feeds yet — Add feed"), 409/422 shown inline, success toasts.
 
 ---
