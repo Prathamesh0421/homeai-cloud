@@ -7,6 +7,7 @@ import { fetchTenants } from "../../../api/c4";
 import { Button, Field, FormPanel } from "../../../shared";
 import { inputClass } from "../components";
 import { errorText, serverFieldErrors } from "../format";
+import { LocationPicker, parsePin } from "./LocationPicker";
 
 const FALLBACK_ZONES = [
   "America/Los_Angeles",
@@ -38,6 +39,21 @@ function browserZone(): string {
   }
 }
 
+/** Both boxes empty, or both a number in range (the API rejects a lone coordinate). */
+function locationErrors(latitude: string, longitude: string): Record<string, string> {
+  const lat = latitude.trim();
+  const lng = longitude.trim();
+  if (!lat && !lng) return {};
+  if (!lat) return { latitude: "Enter a latitude too, or clear the location." };
+  if (!lng) return { longitude: "Enter a longitude too, or clear the location." };
+  const errs: Record<string, string> = {};
+  const latN = Number(lat);
+  const lngN = Number(lng);
+  if (!Number.isFinite(latN) || Math.abs(latN) > 90) errs.latitude = "Latitude must be between -90 and 90.";
+  if (!Number.isFinite(lngN) || Math.abs(lngN) > 180) errs.longitude = "Longitude must be between -180 and 180.";
+  return errs;
+}
+
 export interface HouseFormProps {
   house?: House;
   needsTenant: boolean;
@@ -50,6 +66,8 @@ export function HouseForm({ house, needsTenant, onSaved, onCancel }: HouseFormPr
   const [name, setName] = useState(house?.name ?? "");
   const [address, setAddress] = useState(house?.address ?? "");
   const [timezone, setTimezone] = useState(house?.timezone ?? browserZone());
+  const [latitude, setLatitude] = useState(house?.latitude != null ? String(house.latitude) : "");
+  const [longitude, setLongitude] = useState(house?.longitude != null ? String(house.longitude) : "");
   const [tenantId, setTenantId] = useState("");
   const [clientErrors, setClientErrors] = useState<Record<string, string>>({});
 
@@ -60,15 +78,24 @@ export function HouseForm({ house, needsTenant, onSaved, onCancel }: HouseFormPr
   });
 
   const save = useMutation({
-    mutationFn: () =>
-      editing
-        ? updateHouse(house.house_id, { name: name.trim(), address: address.trim() || null, timezone: timezone.trim() })
+    mutationFn: () => {
+      const pin = parsePin(latitude, longitude);
+      return editing
+        ? updateHouse(house.house_id, {
+            name: name.trim(),
+            address: address.trim() || null,
+            timezone: timezone.trim(),
+            latitude: pin?.latitude ?? null,
+            longitude: pin?.longitude ?? null,
+          })
         : createHouse({
             name: name.trim(),
             timezone: timezone.trim(),
             ...(address.trim() ? { address: address.trim() } : {}),
+            ...(pin ?? {}),
             ...(needsTenant && tenantId ? { tenant_id: tenantId } : {}),
-          }),
+          });
+    },
     onSuccess: onSaved,
   });
 
@@ -81,6 +108,7 @@ export function HouseForm({ house, needsTenant, onSaved, onCancel }: HouseFormPr
     if (!name.trim()) errs.name = "Name is required.";
     if (!timezone.trim()) errs.timezone = "Timezone is required.";
     if (needsTenant && !editing && !tenantId) errs.tenant_id = "Choose a tenant.";
+    Object.assign(errs, locationErrors(latitude, longitude));
     setClientErrors(errs);
     if (!Object.keys(errs).length) save.mutate();
   }
@@ -141,6 +169,15 @@ export function HouseForm({ house, needsTenant, onSaved, onCancel }: HouseFormPr
           />
         </Field>
       </div>
+      <LocationPicker
+        latitude={latitude}
+        longitude={longitude}
+        onChange={(lat, lng) => {
+          setLatitude(lat);
+          setLongitude(lng);
+        }}
+        errors={errors}
+      />
       {generalError && (
         <p role="alert" className="text-sm text-danger">
           {generalError}

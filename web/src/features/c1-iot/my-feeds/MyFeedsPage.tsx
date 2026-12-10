@@ -1,11 +1,13 @@
-/** My Feeds (/home/feeds): read-only feed cards for the owner's houses, with connectivity. */
+/** My Feeds (/home/feeds): where the owner's houses are, and read-only feed cards with connectivity. */
 
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { c1Keys, listFeeds, listHouses, type Feed } from "../../../api/c1";
-import { EmptyState, ErrorState } from "../../../shared";
+import { ChartCard, EmptyState, ErrorState } from "../../../shared";
 import { ConnectivityBadge, EnabledChip, FeedStatusChip, KindLabel } from "../components";
 import { errorText } from "../format";
+import { HouseMap } from "../map/HouseMap";
+import { hasPin, housePin } from "../map/pins";
 
 export default function MyFeedsPage() {
   const houses = useQuery({ queryKey: c1Keys.houses(), queryFn: () => listHouses() });
@@ -49,6 +51,7 @@ export default function MyFeedsPage() {
     byHouse.set(f.house_id, [...(byHouse.get(f.house_id) ?? []), f]);
   }
   const houseList = houses.data?.data ?? [];
+  const located = houseList.filter(hasPin);
 
   return (
     <div className="space-y-6">
@@ -56,6 +59,14 @@ export default function MyFeedsPage() {
         <h1 className="text-2xl font-semibold tracking-tight text-ink">My Feeds</h1>
         <span className="text-xs text-muted">Read-only · updates every 15 s</span>
       </div>
+      {located.length > 0 && (
+        <ChartCard
+          title={located.length === 1 ? "Where your home is" : "Where your homes are"}
+          subtitle={located.length === 1 ? (located[0].address ?? located[0].name) : undefined}
+        >
+          <HouseMap label="Map of your homes" height={240} pins={located.map((h) => housePin(h))} />
+        </ChartCard>
+      )}
       {houseList.length === 0 ? (
         <EmptyState title="No houses" description="No houses are assigned to your account yet." />
       ) : (

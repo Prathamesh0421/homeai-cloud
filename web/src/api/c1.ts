@@ -30,6 +30,9 @@ export interface House {
   tenant_id: string;
   name: string;
   address: string | null;
+  /** Map pin (WGS84 degrees); both set or both null. */
+  latitude: number | null;
+  longitude: number | null;
   timezone: string;
   owner_user_id: string | null;
   created_at: string;
@@ -42,12 +45,16 @@ export interface House {
 export interface HouseCreate {
   name: string;
   address?: string;
+  latitude?: number;
+  longitude?: number;
   timezone: string;
   owner_user_id?: string;
   tenant_id?: string; // required for cloud_staff
 }
 
-export type HouseUpdate = Partial<Pick<House, "name" | "address" | "timezone" | "owner_user_id">>;
+export type HouseUpdate = Partial<
+  Pick<House, "name" | "address" | "latitude" | "longitude" | "timezone" | "owner_user_id">
+>;
 
 export interface Room {
   room_id: string;
