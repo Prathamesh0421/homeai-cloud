@@ -4,18 +4,23 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from pydantic import BaseModel, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints
 
 from app.schemas.common import RoomType, Timezone, UtcDatetime, UuidStr
 
 HouseName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
 Address = Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)]
 RoomName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
+# Map pin in WGS84 degrees [D5 addition]; latitude and longitude are set or cleared together.
+Latitude = Annotated[float, Field(ge=-90, le=90, allow_inf_nan=False)]
+Longitude = Annotated[float, Field(ge=-180, le=180, allow_inf_nan=False)]
 
 
 class HouseCreate(BaseModel):
     name: HouseName
     address: Address | None = None
+    latitude: Latitude | None = None
+    longitude: Longitude | None = None
     timezone: Timezone
     owner_user_id: UuidStr | None = None
     # Required for cloud_staff (they have no tenant of their own); ignored for iot_staff.
@@ -29,6 +34,8 @@ class HouseUpdate(BaseModel):
 
     name: HouseName | None = None
     address: Address | None = None
+    latitude: Latitude | None = None
+    longitude: Longitude | None = None
     timezone: Timezone | None = None
     owner_user_id: UuidStr | None = None
 
@@ -38,6 +45,8 @@ class HouseOut(BaseModel):
     tenant_id: str
     name: str
     address: str | None
+    latitude: float | None
+    longitude: float | None
     timezone: str
     owner_user_id: str | None
     room_count: int

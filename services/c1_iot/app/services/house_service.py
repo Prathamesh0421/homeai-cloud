@@ -4,6 +4,7 @@
 - ``DELETE /houses/{id}`` → 409 ``house_not_empty`` while any feed is enabled; else soft delete.
 - ``DELETE /rooms/{id}`` → 409 ``room_in_use`` while a non-archived feed is in the room.
 - Rows outside the caller's scope are 404.
+- ``latitude`` and ``longitude`` are set or cleared together → 422 on the missing one.
 """
 
 from __future__ import annotations
@@ -32,6 +33,8 @@ def house_out(house: House, counts: tuple[int, int] = (0, 0)) -> HouseOut:
         tenant_id=house.tenant_id,
         name=house.name,
         address=house.address,
+        latitude=house.latitude,
+        longitude=house.longitude,
         timezone=house.timezone,
         owner_user_id=house.owner_user_id,
         room_count=counts[0],
@@ -39,6 +42,14 @@ def house_out(house: House, counts: tuple[int, int] = (0, 0)) -> HouseOut:
         created_at=house.created_at,
         updated_at=house.updated_at,
     )
+
+
+def check_location(latitude: float | None, longitude: float | None) -> None:
+    """A house has a full map pin or none: one coordinate alone is a 422 on the other."""
+    if latitude is None and longitude is not None:
+        raise invalid("latitude", "required when longitude is set")
+    if longitude is None and latitude is not None:
+        raise invalid("longitude", "required when latitude is set")
 
 
 def room_out(room: Room) -> RoomOut:
@@ -98,12 +109,15 @@ class HouseService:
                 raise invalid("house_id", "a house with this id already exists")
         if self.houses.name_taken(tenant_id, body.name):
             raise invalid("name", "a house with this name already exists in the tenant")
+        check_location(body.latitude, body.longitude)
         now = self.clock()
         house = House(
             house_id=body.house_id or str(uuid.uuid4()),
             tenant_id=tenant_id,
             name=body.name,
             address=body.address,
+            latitude=body.latitude,
+            longitude=body.longitude,
             timezone=body.timezone,
             owner_user_id=body.owner_user_id,
             created_at=now,
@@ -123,6 +137,9 @@ class HouseService:
             house.tenant_id, changes["name"], exclude_id=house_id
         ):
             raise invalid("name", "a house with this name already exists in the tenant")
+        check_location(
+            changes.get("latitude", house.latitude), changes.get("longitude", house.longitude)
+        )
         for field, value in changes.items():
             setattr(house, field, value)
         house.updated_at = self.clock()

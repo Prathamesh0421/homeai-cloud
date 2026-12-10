@@ -41,6 +41,13 @@ ROOM_TYPES = {
 SEED_CONFIG = {"capture_interval_s": 30, "sensitivity": "medium", "network_label": "home-wifi"}
 OPS_USER = USERS["ops@homeai.test"][0]
 OWNERS = {house: user_id for user_id, role, _, houses in USERS.values() for house in houses}
+# Map pins for the demo houses (neighbourhood centres, not real homes): two in the Bay Area for
+# tenant acme, one in Brooklyn for sunrise (America/New_York). C1-only, so not in seed_ids.py.
+HOUSE_LOCATIONS = {
+    "maple": (37.3022, -121.8995),  # Willow Glen, San Jose
+    "oak": (37.3688, -122.0363),  # Sunnyvale
+    "pine": (40.6782, -73.9442),  # Brooklyn
+}
 
 
 def seed(session: Session, now: datetime | None = None) -> dict[str, int]:
@@ -49,12 +56,16 @@ def seed(session: Session, now: datetime | None = None) -> dict[str, int]:
     created = {"houses": 0, "rooms": 0, "feeds": 0}
 
     for alias, (house_id, tenant, name, timezone) in HOUSES.items():
-        if session.get(House, house_id) is None:
+        latitude, longitude = HOUSE_LOCATIONS.get(alias, (None, None))
+        house = session.get(House, house_id)
+        if house is None:
             session.add(
                 House(
                     house_id=house_id,
                     tenant_id=TENANTS[tenant],
                     name=name,
+                    latitude=latitude,
+                    longitude=longitude,
                     timezone=timezone,
                     owner_user_id=OWNERS.get(alias),
                     created_at=now,
@@ -62,6 +73,9 @@ def seed(session: Session, now: datetime | None = None) -> dict[str, int]:
                 )
             )
             created["houses"] += 1
+        elif house.latitude is None and latitude is not None:
+            # Seed houses made before migration 0002 get their pin; a pin set in the UI is kept.
+            house.latitude, house.longitude = latitude, longitude
     session.flush()
 
     for (house, room_name), room_id in ROOMS.items():
