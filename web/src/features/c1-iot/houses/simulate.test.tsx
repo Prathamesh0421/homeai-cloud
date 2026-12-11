@@ -45,6 +45,7 @@ describe("Simulate panel", () => {
 
     const kitchen = await screen.findByRole("button", { name: /Kitchen/ });
     expect(await within(kitchen).findByText("Heard: Glass break")).toBeInTheDocument();
+    expect(within(kitchen).getByText("Sent: Glass break")).toBeInTheDocument();
     const upload = calls.find((c) => c.method === "POST");
     expect((upload?.body as FormData).get("feed_id")).toBe(FEED);
   });
@@ -66,6 +67,38 @@ describe("Simulate panel", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Simulate" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Simulate" }));
     expect(await screen.findByText("Heard nothing alarming")).toBeInTheDocument();
+  });
+
+  it("uses a picked file instead of the Sound choice, and says so", async () => {
+    const { calls } = stubFetch(routes("analyzed", "none"));
+    renderPage("/x", <SimulatePanel house={house()} />, "/x");
+    await screen.findByRole("option", { name: "Kitchen" });
+    fireEvent.change(screen.getByLabelText("Room"), { target: { value: ROOM } });
+    const clip = new File(["RIFF"], "silence.wav", { type: "audio/wav" });
+    fireEvent.change(screen.getByLabelText(/Or use your own clip/), { target: { files: [clip] } });
+
+    expect(screen.getByLabelText("Sound")).toBeDisabled();
+    expect(screen.getByText(/Using your clip/)).toHaveTextContent("Using your clip silence.wav instead of the Sound choice.");
+    fireEvent.click(screen.getByRole("button", { name: "Simulate" }));
+
+    const kitchen = await screen.findByRole("button", { name: /Kitchen/ });
+    expect(await within(kitchen).findByText("Heard nothing alarming")).toBeInTheDocument();
+    expect(within(kitchen).getByText("Sent: silence.wav")).toBeInTheDocument();
+    const upload = calls.find((c) => c.method === "POST");
+    expect(((upload?.body as FormData).get("file") as File).name).toBe("silence.wav");
+    expect(calls.some((c) => c.url.startsWith("/demo-sounds/"))).toBe(false);
+  });
+
+  it("goes back to the built-in sounds when the picked file is cleared", async () => {
+    stubFetch(routes("queued", null));
+    renderPage("/x", <SimulatePanel house={house()} />, "/x");
+    await screen.findByRole("option", { name: "Kitchen" });
+    const clip = new File(["RIFF"], "silence.wav", { type: "audio/wav" });
+    fireEvent.change(screen.getByLabelText(/Or use your own clip/), { target: { files: [clip] } });
+    fireEvent.click(screen.getByRole("button", { name: "✕ Use built-in sounds" }));
+
+    expect(screen.getByLabelText("Sound")).toBeEnabled();
+    expect(screen.queryByText(/Using your clip/)).not.toBeInTheDocument();
   });
 
   it("picks only an enabled, unarchived audio feed in the room", () => {

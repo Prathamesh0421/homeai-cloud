@@ -4,12 +4,13 @@
  * a device would. Detection and alerting downstream are real; only "which device sent it" is not.
  *
  * Sounds come from `/demo-sounds/<file>.wav` (web/public/demo-sounds, git-ignored: run
- * `scripts/fetch_demo_clips.sh web/public/demo-sounds`). If a sound is missing, pick a file instead.
+ * `scripts/fetch_demo_clips.sh web/public/demo-sounds`). A picked file replaces the Sound choice
+ * (the Sound box greys out until the file is cleared).
  *
- * The room grid shows each room's last simulated clip and what the AI heard in it (GET /clips/{id}).
+ * The room grid shows, per room, what was last sent and what the AI heard in it (GET /clips/{id}).
  */
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useMutation, useQueries, useQuery } from "@tanstack/react-query";
 import {
   c1Keys,
@@ -37,6 +38,12 @@ export const DEMO_SOUNDS = [
 
 const POLL_MS = 2_000;
 
+/** What a room was last sent: the clip id and a label for the tile ("Glass break", "silence.wav"). */
+interface SentClip {
+  mediaId: string;
+  sent: string;
+}
+
 /** The room's enabled audio feed that a simulated upload goes through. */
 export function feedForRoom(feeds: Feed[], roomId: string): Feed | undefined {
   return feeds.find((f) => f.room_id === roomId && f.is_enabled && f.media_kind === "audio" && !f.archived_at);
@@ -59,8 +66,15 @@ export function SimulatePanel({ house }: { house: House }) {
   const [roomId, setRoomId] = useState("");
   const [sound, setSound] = useState<string>(DEMO_SOUNDS[0].file);
   const [picked, setPicked] = useState<File | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
   // Last simulated clip per room.
-  const [clips, setClips] = useState<Record<string, { mediaId: string; sound: string }>>({});
+  const [clips, setClips] = useState<Record<string, SentClip>>({});
+  const soundLabel = DEMO_SOUNDS.find((s) => s.file === sound)?.label ?? sound;
+
+  function clearPicked() {
+    setPicked(null);
+    if (fileInput.current) fileInput.current.value = "";
+  }
 
   const roomList = rooms.data ?? [];
   const feedList = feeds.data?.data ?? [];
@@ -69,15 +83,17 @@ export function SimulatePanel({ house }: { house: House }) {
 
   const simulate = useMutation({
     mutationFn: async () => {
+      const sent = picked ? picked.name : soundLabel;
       const file = await loadSound(sound, picked);
-      return uploadClip({
+      const res = await uploadClip({
         feedId: feed!.feed_id,
         mediaKind: "audio",
         capturedAt: new Date().toISOString(),
         file: file instanceof File ? file : new File([file], `${sound}.wav`, { type: "audio/wav" }),
       });
+      return { res, sent };
     },
-    onSuccess: (res) => setClips((c) => ({ ...c, [roomId]: { mediaId: res.media_id, sound } })),
+    onSuccess: ({ res, sent }) => setClips((c) => ({ ...c, [roomId]: { mediaId: res.media_id, sent } })),
   });
 
   const results = useQueries({
@@ -109,7 +125,14 @@ export function SimulatePanel({ house }: { house: House }) {
             </select>
           </Field>
           <Field label="Sound" name="sim-sound">
-            <select id="sim-sound" className={selectClass} value={sound} onChange={(e) => setSound(e.target.value)}>
+            <select
+              id="sim-sound"
+              className={`${selectClass} disabled:cursor-not-allowed disabled:opacity-50`}
+              value={sound}
+              disabled={!!picked}
+              title={picked ? `Using your clip ${picked.name} instead` : undefined}
+              onChange={(e) => setSound(e.target.value)}
+            >
               {DEMO_SOUNDS.map((s) => (
                 <option key={s.file} value={s.file}>
                   {s.label}
@@ -124,12 +147,23 @@ export function SimulatePanel({ house }: { house: House }) {
         <Field label="Or use your own clip (wav/mp3, optional)" name="sim-file">
           <input
             id="sim-file"
+            ref={fileInput}
             type="file"
             accept=".wav,.mp3,audio/wav,audio/mpeg"
             className="block w-full text-sm text-ink"
             onChange={(e) => setPicked(e.target.files?.[0] ?? null)}
           />
         </Field>
+        {picked && (
+          <p className="flex flex-wrap items-center gap-2 rounded-md border border-accent/30 bg-accent-soft px-3 py-2 text-xs text-ink">
+            <span>
+              Using your clip <strong>{picked.name}</strong> instead of the Sound choice.
+            </span>
+            <button type="button" className="font-medium underline" onClick={clearPicked}>
+              ✕ Use built-in sounds
+            </button>
+          </p>
+        )}
         {room && !feed && (
           <p className="text-xs text-warning">{room.name} has no enabled audio feed. Add or enable one on Camera feeds.</p>
         )}
@@ -149,7 +183,7 @@ interface RoomGridProps {
   feeds: Feed[];
   selectedId: string;
   onSelect: (roomId: string) => void;
-  clips: Record<string, { mediaId: string; sound: string }>;
+  clips: Record<string, SentClip>;
   clipByRoom: Map<string, { status: string; top_label?: string | null } | undefined>;
 }
 
@@ -175,20 +209,25 @@ export function RoomGrid({ rooms, feeds, selectedId, onSelect, clips, clipByRoom
               type="button"
               onClick={() => onSelect(r.room_id)}
               aria-pressed={r.room_id === selectedId}
-              className={`relative h-24 w-full rounded-lg border p-3 text-left transition-colors ${tone}`}
+              className={`relative min-h-[6.5rem] w-full rounded-lg border p-3 text-left transition-colors ${tone}`}
             >
               {alarming && (
                 <span className="absolute right-2 top-2 h-2.5 w-2.5 rounded-full bg-danger motion-safe:animate-ping" />
               )}
               <span className="block text-sm font-medium text-ink">{r.name}</span>
               <span className="block text-xs text-muted">{labelText(r.room_type)}</span>
-              <span className={`mt-2 block text-xs ${alarming ? "font-semibold text-danger" : "text-muted"}`}>
+              {hasFeed && sent && (
+                <span className="mt-2 block truncate text-xs text-muted" title={sent.sent}>
+                  Sent: {sent.sent}
+                </span>
+              )}
+              <span className={`${sent ? "" : "mt-2 "}block text-xs ${alarming ? "font-semibold text-danger" : "text-muted"}`}>
                 {!hasFeed
                   ? "No audio feed"
                   : !sent
                     ? "Quiet"
                     : !clip || clip.status === "queued" || clip.status === "processing"
-                      ? "Sent · AI listening…"
+                      ? "AI listening…"
                       : clip.status === "failed"
                         ? "AI could not process the clip"
                         : !heard || heard === "none"
