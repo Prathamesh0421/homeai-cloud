@@ -21,6 +21,7 @@ import { HouseMap } from "../map/HouseMap";
 import { formatCoords, hasPin, housePin } from "../map/pins";
 import { HouseForm } from "./HouseForm";
 import { RoomsPanel } from "./RoomsPanel";
+import { SimulatePanel } from "./SimulatePanel";
 
 export default function HousesPage() {
   const { session } = useAuth();
@@ -197,7 +198,10 @@ export default function HousesPage() {
             onRowClick={(h) => setExpanded((cur) => (cur === h.house_id ? null : h.house_id))}
           />
           {expandedHouse ? (
-            <RoomsPanel key={expandedHouse.house_id} house={expandedHouse} />
+            <>
+              <RoomsPanel key={expandedHouse.house_id} house={expandedHouse} />
+              <SimulatePanel key={`sim-${expandedHouse.house_id}`} house={expandedHouse} />
+            </>
           ) : (
             <p className="text-xs text-muted">Click a house to see and manage its rooms.</p>
           )}
