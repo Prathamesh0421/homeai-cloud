@@ -3,6 +3,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import L from "leaflet";
 import { GEOCODER_URL, resetAddressSearchThrottle } from "../../../api/c1";
 import HousesPage from "../houses/HousesPage";
 import { HOUSE, house, page, renderPage, signIn, stubFetch } from "../testing";
@@ -19,6 +20,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe("Houses page map", () => {
@@ -34,6 +36,46 @@ describe("Houses page map", () => {
     expect(screen.getByText(/1 of 2 houses have a location/)).toBeInTheDocument();
     expect(screen.getByText("37.3022, -121.8995")).toBeInTheDocument();
     expect(screen.getByText("Not set")).toBeInTheDocument();
+  });
+
+  it("flies the map to a house when its row is clicked, not on first render", async () => {
+    const flyTo = vi.spyOn(L.Map.prototype, "flyTo").mockReturnThis();
+    stubFetch({
+      "GET /api/v1/houses": {
+        body: page([house(MAPLE_PIN), house({ house_id: OAK, name: "Oak Ave", latitude: 37.3688, longitude: -122.0363 })]),
+      },
+    });
+    renderPage("/iot/houses", <HousesPage />, "/iot/houses");
+    await screen.findByRole("region", { name: "Map of houses" });
+    expect(flyTo).not.toHaveBeenCalled();
+
+    fireEvent.click(within(screen.getByRole("table")).getByRole("button", { name: /Oak Ave/ }));
+    await waitFor(() => expect(flyTo).toHaveBeenCalledTimes(1));
+    expect(flyTo.mock.calls[0][0]).toEqual([37.3688, -122.0363]);
+    expect(flyTo.mock.calls[0][1]).toBeGreaterThanOrEqual(16);
+
+    // Collapsing the row (no house selected) leaves the map where it is.
+    fireEvent.click(within(screen.getByRole("table")).getByRole("button", { name: /Oak Ave/ }));
+    await screen.findByText("Click a house to see and manage its rooms.");
+    expect(flyTo).toHaveBeenCalledTimes(1);
+  });
+
+  it("jumps instead of flying when reduced motion is asked for", async () => {
+    vi.stubGlobal("matchMedia", (q: string) => ({ matches: q.includes("reduce"), media: q }));
+    const flyTo = vi.spyOn(L.Map.prototype, "flyTo").mockReturnThis();
+    const setView = vi.spyOn(L.Map.prototype, "setView");
+    stubFetch({
+      "GET /api/v1/houses": {
+        body: page([house(MAPLE_PIN), house({ house_id: OAK, name: "Oak Ave", latitude: 37.3688, longitude: -122.0363 })]),
+      },
+    });
+    renderPage("/iot/houses", <HousesPage />, "/iot/houses");
+    await screen.findByRole("region", { name: "Map of houses" });
+    setView.mockClear();
+
+    fireEvent.click(within(screen.getByRole("table")).getByRole("button", { name: /Oak Ave/ }));
+    await waitFor(() => expect(setView).toHaveBeenCalledWith([37.3688, -122.0363], expect.any(Number)));
+    expect(flyTo).not.toHaveBeenCalled();
   });
 
   it("says so when no house has a location yet", async () => {

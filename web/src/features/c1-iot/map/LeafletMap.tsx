@@ -65,6 +65,24 @@ function KeepSized() {
   return null;
 }
 
+/** Zoom to the selected house (a table row or pin was clicked); skipped on first render. */
+function FlyToSelected({ pins, selectedId }: { pins: MapPin[]; selectedId?: string | null }) {
+  const map = useMap();
+  const last = useRef(selectedId);
+  useEffect(() => {
+    if (selectedId === last.current) return;
+    last.current = selectedId;
+    const p = pins.find((x) => x.id === selectedId);
+    if (!p) return;
+    const zoom = Math.max(map.getZoom(), 16);
+    // Jump instead of flying when the user asks the system for reduced motion.
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) map.setView([p.latitude, p.longitude], zoom);
+    else map.flyTo([p.latitude, p.longitude], zoom, { duration: 0.8 });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new selection should move the map
+  }, [selectedId, map]);
+  return null;
+}
+
 function ClickToPick({ onPick }: { onPick: (latitude: number, longitude: number) => void }) {
   useMapEvents({
     click(e) {
@@ -94,6 +112,7 @@ export default function LeafletMap({ pins, label, height = 280, selectedId, onSe
         <TileLayer url={TILES} attribution={ATTRIBUTION} />
         <FitView pins={pins} />
         <KeepSized />
+        <FlyToSelected pins={pins} selectedId={selectedId} />
         {onPick && <ClickToPick onPick={onPick} />}
         {pins.map((p) => (
           <Marker
