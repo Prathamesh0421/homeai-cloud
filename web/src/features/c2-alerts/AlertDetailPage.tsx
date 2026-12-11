@@ -15,6 +15,7 @@ import {
   Timeline,
   useToasts,
 } from "../../shared";
+import { HouseLocation } from "../c1-iot/map/HouseLocation";
 import { AlertClip } from "./AlertClip";
 import { FalsePositiveDialog } from "./FalsePositiveDialog";
 import { deliveryStatus, formatWhen, labelText, percent, timelineLabel, type DeliveryTone } from "./format";
@@ -155,15 +156,22 @@ export default function AlertDetailPage() {
           </p>
         </Section>
 
-        <Section title="Timeline">
-          <Timeline
-            events={a.timeline.map((t, i) => ({
-              id: `${i}-${t.changed_at}`,
-              label: timelineLabel(t),
-              at: formatWhen(t.changed_at),
-            }))}
-          />
-        </Section>
+        <div className="space-y-4">
+          <Section title="Timeline">
+            <Timeline
+              events={a.timeline.map((t, i) => ({
+                id: `${i}-${t.changed_at}`,
+                label: timelineLabel(t),
+                at: formatWhen(t.changed_at),
+              }))}
+            />
+          </Section>
+
+          {/* Where the house is (from C1); red while the alert still needs someone to act. */}
+          <Section title="Location">
+            <HouseLocation houseId={a.house_id} alert={a.status === "open" || a.status === "acknowledged"} />
+          </Section>
+        </div>
       </div>
 
       <Section title="Contacts notified">

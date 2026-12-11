@@ -60,6 +60,7 @@ web/playwright/.cache/
 # ---------- Data, models, demo media ----------
 # Demo clips are generated/downloaded by scripts/fetch_demo_clips.sh (ESC-50 is CC BY-NC; don't redistribute)
 demo_clips/
+web/public/demo-sounds/
 # YAMNet / model artifacts are downloaded at image build time or stored in S3.
 # Root-anchored on purpose: services/*/app/models/ holds ORM code and must stay tracked.
 /models/

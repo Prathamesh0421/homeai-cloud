@@ -1,14 +1,27 @@
-/** Houses and Rooms (/iot/houses): houses table with add/edit/delete; click a house to manage its rooms. */
+/** Houses and Rooms (/iot/houses): map of the houses, houses table with add/edit/delete; click a
+ * house (or its pin) to manage its rooms. */
 
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { c1Keys, deleteHouse, listHouses, type House } from "../../../api/c1";
 import { useAuth } from "../../../auth/AuthProvider";
-import { Button, ConfirmDialog, DataTable, EmptyState, ErrorState, useToasts, type Column } from "../../../shared";
+import {
+  Button,
+  ChartCard,
+  ConfirmDialog,
+  DataTable,
+  EmptyState,
+  ErrorState,
+  useToasts,
+  type Column,
+} from "../../../shared";
 import { returnFocus } from "../components";
 import { errorText } from "../format";
+import { HouseMap } from "../map/HouseMap";
+import { formatCoords, hasPin, housePin } from "../map/pins";
 import { HouseForm } from "./HouseForm";
 import { RoomsPanel } from "./RoomsPanel";
+import { SimulatePanel } from "./SimulatePanel";
 
 export default function HousesPage() {
   const { session } = useAuth();
@@ -62,6 +75,16 @@ export default function HousesPage() {
       sortValue: (h) => h.name.toLowerCase(),
     },
     { key: "address", header: "Address", render: (h) => h.address || <span className="text-muted">—</span> },
+    {
+      key: "location",
+      header: "Location",
+      render: (h) =>
+        hasPin(h) ? (
+          <span className="tabular-nums text-muted">{formatCoords(h.latitude, h.longitude)}</span>
+        ) : (
+          <span className="text-muted">Not set</span>
+        ),
+    },
     { key: "tz", header: "Timezone", render: (h) => h.timezone, sortValue: (h) => h.timezone },
     {
       key: "counts",
@@ -93,6 +116,8 @@ export default function HousesPage() {
   ];
 
   const expandedHouse = houses.data?.data.find((h) => h.house_id === expanded);
+  const allHouses = houses.data?.data ?? [];
+  const located = allHouses.filter(hasPin);
 
   return (
     <div className="space-y-4">
@@ -146,6 +171,26 @@ export default function HousesPage() {
         />
       ) : (
         <>
+          <ChartCard
+            title="Map"
+            subtitle={
+              located.length === allHouses.length
+                ? `${located.length} ${located.length === 1 ? "house" : "houses"}`
+                : `${located.length} of ${allHouses.length} houses have a location · edit a house to pin it`
+            }
+          >
+            {located.length > 0 ? (
+              <HouseMap
+                label="Map of houses"
+                height={300}
+                pins={located.map((h) => housePin(h))}
+                selectedId={expanded}
+                onSelect={(id) => setExpanded(id)}
+              />
+            ) : (
+              <p className="text-sm text-muted">No house has a location yet. Edit a house to pin it on the map.</p>
+            )}
+          </ChartCard>
           <DataTable
             columns={columns}
             rows={houses.data.data}
@@ -153,7 +198,10 @@ export default function HousesPage() {
             onRowClick={(h) => setExpanded((cur) => (cur === h.house_id ? null : h.house_id))}
           />
           {expandedHouse ? (
-            <RoomsPanel key={expandedHouse.house_id} house={expandedHouse} />
+            <>
+              <RoomsPanel key={expandedHouse.house_id} house={expandedHouse} />
+              <SimulatePanel key={`sim-${expandedHouse.house_id}`} house={expandedHouse} />
+            </>
           ) : (
             <p className="text-xs text-muted">Click a house to see and manage its rooms.</p>
           )}

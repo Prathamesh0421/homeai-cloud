@@ -12,6 +12,7 @@ import {
   KpiTile,
   SeverityBadge,
 } from "../../../shared";
+import { HouseLocation } from "../../c1-iot/map/HouseLocation";
 import { houseOptionsFor } from "../houseOptions";
 
 const POLL_MS = 15_000;
@@ -128,6 +129,20 @@ export default function HomeOverview() {
         <KpiTile label="Alerts in range" value={data?.kpis.alerts ?? "—"} />
         <KpiTile label="Clips classified" value={data?.kpis.clips_classified ?? "—"} />
       </div>
+
+      {/* Where the selected house is (C1 house pin); red while it has open alerts. */}
+      <ChartCard
+        title="Home location"
+        subtitle={
+          data
+            ? data.kpis.open_alerts > 0
+              ? `${data.kpis.open_alerts} open ${data.kpis.open_alerts === 1 ? "alert" : "alerts"} at this house`
+              : "No open alerts"
+            : undefined
+        }
+      >
+        <HouseLocation houseId={houseId} alert={(data?.kpis.open_alerts ?? 0) > 0} height={260} />
+      </ChartCard>
 
       <div className="grid gap-4 lg:grid-cols-2">
         <ChartCard title="Alerts by severity" subtitle={`Range ${range}`}>

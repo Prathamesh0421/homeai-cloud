@@ -412,7 +412,8 @@ describe("AlertDetailPage", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Acknowledge" }));
     expect(await screen.findByText("cannot acknowledge an acknowledged alert")).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole("button", { name: "Resolve" })).toBeEnabled());
-    expect(calls.filter((c) => c.method === "GET")).toHaveLength(2);
+    // The alert is fetched twice (load, then reload after the 409); the house map's C1 lookup is not counted.
+    expect(calls.filter((c) => c.method === "GET" && c.url.includes("/alerts/a1"))).toHaveLength(2);
   });
 
   it("explains missing detection details (C3 down) and non-emailed severities", async () => {

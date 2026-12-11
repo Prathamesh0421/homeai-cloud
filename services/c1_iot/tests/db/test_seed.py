@@ -43,3 +43,21 @@ def test_seed_rows_match_contract_ids(session):
     assert (nursery.is_enabled, nursery.room_id) == (False, None)
     garage = session.get(CameraFeed, MAPLE_GARAGE_CAM)
     assert (garage.status, garage.connectivity_status) == ("inactive", "offline")
+
+
+def test_seed_gives_demo_houses_a_map_pin(session):
+    seed(session)
+    maple = session.get(House, HOUSE_A1)
+    assert (maple.latitude, maple.longitude) == (37.3022, -121.8995)
+
+
+def test_seed_fills_a_missing_pin_but_keeps_one_set_in_the_ui(session):
+    seed(session)
+    maple = session.get(House, HOUSE_A1)
+    maple.latitude = maple.longitude = None
+    oak = session.get(House, "22222222-0000-0000-0000-0000000000a2")
+    oak.latitude, oak.longitude = 1.0, 2.0
+    session.flush()
+    seed(session)
+    assert (maple.latitude, maple.longitude) == (37.3022, -121.8995)
+    assert (oak.latitude, oak.longitude) == (1.0, 2.0)

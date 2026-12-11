@@ -140,6 +140,65 @@ def test_patch_house(api, staff):
     assert null.status_code == 422
 
 
+# --- map location (latitude / longitude) -----------------------------------------------------
+
+
+def test_create_house_with_location(api, staff):
+    body = {"name": "Elm Ct", "timezone": "UTC", "latitude": 37.3352, "longitude": -121.8811}
+    resp = api.post(HOUSES, json=body, headers=staff)
+    assert resp.status_code == 201
+    data = resp.json()["data"]
+    assert (data["latitude"], data["longitude"]) == (37.3352, -121.8811)
+    got = api.get(f"{HOUSES}/{data['house_id']}", headers=staff).json()["data"]
+    assert (got["latitude"], got["longitude"]) == (37.3352, -121.8811)
+
+
+def test_house_without_location_has_null_pin(api, staff):
+    data = api.get(f"{HOUSES}/{HOUSE_A2}", headers=staff).json()["data"]
+    assert (data["latitude"], data["longitude"]) == (None, None)
+
+
+def test_one_coordinate_alone_is_422_on_the_other(api, staff):
+    resp = api.post(
+        HOUSES, json={"name": "Elm Ct", "timezone": "UTC", "latitude": 37.3}, headers=staff
+    )
+    assert resp.status_code == 422
+    assert resp.json()["error"]["details"] == [
+        {"field": "longitude", "issue": "required when latitude is set"}
+    ]
+    resp = api.patch(f"{HOUSES}/{HOUSE_A2}", json={"longitude": -121.9}, headers=staff)
+    assert resp.status_code == 422
+    assert resp.json()["error"]["details"][0]["field"] == "latitude"
+
+
+def test_out_of_range_coordinate_is_422_on_field(api, staff):
+    for field, value in (("latitude", 91), ("longitude", -180.5)):
+        body = {"name": "Elm Ct", "timezone": "UTC", "latitude": 10, "longitude": 10, field: value}
+        resp = api.post(HOUSES, json=body, headers=staff)
+        assert resp.status_code == 422
+        assert resp.json()["error"]["details"][0]["field"] == field
+
+
+def test_patch_moves_then_clears_location(api, staff):
+    url = f"{HOUSES}/{HOUSE_A2}"
+    resp = api.patch(url, json={"latitude": 37.37, "longitude": -122.04}, headers=staff)
+    assert resp.status_code == 200
+    # With a pin in place, one coordinate may change alone.
+    resp = api.patch(url, json={"latitude": 37.38}, headers=staff)
+    assert (resp.json()["data"]["latitude"], resp.json()["data"]["longitude"]) == (37.38, -122.04)
+    half = api.patch(url, json={"latitude": None}, headers=staff)
+    assert half.status_code == 422
+    resp = api.patch(url, json={"latitude": None, "longitude": None}, headers=staff)
+    assert resp.status_code == 200
+    assert (resp.json()["data"]["latitude"], resp.json()["data"]["longitude"]) == (None, None)
+
+
+def test_owner_reads_own_house_location(api, staff, owner):
+    api.patch(f"{HOUSES}/{HOUSE_A1}", json={"latitude": 37.3, "longitude": -121.9}, headers=staff)
+    data = api.get(f"{HOUSES}/{HOUSE_A1}", headers=owner).json()["data"]
+    assert (data["latitude"], data["longitude"]) == (37.3, -121.9)
+
+
 def test_owner_cannot_patch_or_delete(api, owner):
     assert (
         api.patch(f"{HOUSES}/{HOUSE_A1}", json={"address": "x"}, headers=owner).status_code == 403

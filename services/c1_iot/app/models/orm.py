@@ -15,6 +15,7 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -45,11 +46,19 @@ def _in(column: str, values: tuple[str, ...]) -> str:
 
 class House(Base):
     __tablename__ = "houses"
+    __table_args__ = (
+        CheckConstraint("latitude BETWEEN -90 AND 90", name="ck_houses_latitude"),
+        CheckConstraint("longitude BETWEEN -180 AND 180", name="ck_houses_longitude"),
+        CheckConstraint("(latitude IS NULL) = (longitude IS NULL)", name="ck_houses_location_pair"),
+    )
 
     house_id: Mapped[str] = mapped_column(UUIDStr, primary_key=True)
     tenant_id: Mapped[str] = mapped_column(UUIDStr, nullable=False)
     name: Mapped[str] = mapped_column(String(80), nullable=False)
     address: Mapped[str | None] = mapped_column(String(200))
+    # Map pin for the house (migration 0002); both set or both null.
+    latitude: Mapped[float | None] = mapped_column(Float)
+    longitude: Mapped[float | None] = mapped_column(Float)
     timezone: Mapped[str] = mapped_column(String(40), nullable=False)
     owner_user_id: Mapped[str | None] = mapped_column(UUIDStr)
     created_at: Mapped[datetime] = mapped_column(TZ, nullable=False, server_default=func.now())

@@ -82,6 +82,8 @@ export function house(overrides: Partial<House> = {}): House {
     tenant_id: TENANT,
     name: "Maple St",
     address: null,
+    latitude: null,
+    longitude: null,
     timezone: "America/Los_Angeles",
     owner_user_id: null,
     created_at: "2026-11-01T00:00:00Z",
