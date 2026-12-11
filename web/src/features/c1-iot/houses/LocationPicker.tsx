@@ -1,17 +1,26 @@
-/** House location in the Add / Edit house form: type the coordinates, click the map, drag the pin,
- * or use the browser's current position. Values stay strings until the form validates them. */
+/** House location in the Add / Edit house form: search an address, type the coordinates, click the
+ * map, drag the pin, or use the browser's current position. Values stay strings until the form
+ * validates them. */
 
 import { useState } from "react";
+import type { PlaceMatch } from "../../../api/c1";
 import { Button, Field } from "../../../shared";
 import { inputClass } from "../components";
 import { HouseMap } from "../map/HouseMap";
+import { AddressSearch } from "./AddressSearch";
 
 export interface LocationPickerProps {
   latitude: string;
   longitude: string;
   onChange: (latitude: string, longitude: string) => void;
   errors: Record<string, string>;
+  /** The form's Address box, used as the address search text. */
+  address: string;
+  /** A search match was picked (after the coordinates are set). */
+  onPlacePicked?: (place: PlaceMatch) => void;
 }
+
+const round6 = (n: number) => String(Math.round(n * 1e6) / 1e6);
 
 /** The pin to draw, or null while either box is empty or out of range. */
 export function parsePin(latitude: string, longitude: string): { latitude: number; longitude: number } | null {
@@ -22,7 +31,7 @@ export function parsePin(latitude: string, longitude: string): { latitude: numbe
   return { latitude: lat, longitude: lng };
 }
 
-export function LocationPicker({ latitude, longitude, onChange, errors }: LocationPickerProps) {
+export function LocationPicker({ latitude, longitude, onChange, errors, address, onPlacePicked }: LocationPickerProps) {
   const [locating, setLocating] = useState(false);
   const [geoError, setGeoError] = useState<string | null>(null);
   const pin = parsePin(latitude, longitude);
@@ -54,6 +63,13 @@ export function LocationPicker({ latitude, longitude, onChange, errors }: Locati
   return (
     <fieldset className="space-y-2">
       <legend className="text-sm font-medium text-ink">Location on the map (optional)</legend>
+      <AddressSearch
+        address={address}
+        onPick={(place) => {
+          onChange(round6(place.latitude), round6(place.longitude));
+          onPlacePicked?.(place);
+        }}
+      />
       <div className="grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
         <Field label="Latitude" name="house-latitude" error={errors.latitude}>
           <input
@@ -97,7 +113,7 @@ export function LocationPicker({ latitude, longitude, onChange, errors }: Locati
         pins={pin ? [{ id: "picked", name: "House location", ...pin }] : []}
         onPick={(lat, lng) => onChange(String(lat), String(lng))}
       />
-      <p className="text-xs text-muted">Click the map or drag the pin to set where the house is.</p>
+      <p className="text-xs text-muted">Search an address, click the map or drag the pin to set where the house is.</p>
     </fieldset>
   );
 }

@@ -113,6 +113,40 @@ export function deleteRoom(roomId: string): Promise<void> {
   return http.delete<void>(`/api/v1/rooms/${encodeURIComponent(roomId)}`);
 }
 
+// --- address search (OpenStreetMap Nominatim) ---------------------------------------------------
+// Not a HomeAI endpoint: the browser asks OpenStreetMap's public geocoder directly, without the
+// HomeAI token. Nominatim's usage policy allows at most one request per second and no
+// search-as-you-type, so the house form searches only when asked and requests are spaced here.
+
+export interface PlaceMatch {
+  label: string;
+  latitude: number;
+  longitude: number;
+}
+
+export const GEOCODER_URL = "https://nominatim.openstreetmap.org/search";
+const GEOCODER_GAP_MS = 1100;
+let lastGeocodeAt = 0;
+
+/** Tests only: forget the last request time so a test does not wait for the previous one. */
+export function resetAddressSearchThrottle(): void {
+  lastGeocodeAt = 0;
+}
+
+/** Up to ``limit`` places matching ``query``, best first; throws when the geocoder fails. */
+export async function searchAddress(query: string, limit = 5): Promise<PlaceMatch[]> {
+  const wait = lastGeocodeAt + GEOCODER_GAP_MS - Date.now();
+  if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+  lastGeocodeAt = Date.now();
+  const q = new URLSearchParams({ q: query.trim(), format: "jsonv2", limit: String(limit) });
+  const resp = await fetch(`${GEOCODER_URL}?${q}`, { headers: { Accept: "application/json" } });
+  if (!resp.ok) throw new Error(`Address search failed (${resp.status})`);
+  const rows = (await resp.json()) as { display_name?: string; lat?: string; lon?: string }[];
+  return rows
+    .map((r) => ({ label: r.display_name ?? "", latitude: Number(r.lat), longitude: Number(r.lon) }))
+    .filter((p) => p.label && Number.isFinite(p.latitude) && Number.isFinite(p.longitude));
+}
+
 // --- feeds (§3.2) -------------------------------------------------------------------------------
 
 export interface FeedConfig {

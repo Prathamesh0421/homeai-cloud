@@ -177,6 +177,11 @@ export function HouseForm({ house, needsTenant, onSaved, onCancel }: HouseFormPr
           setLongitude(lng);
         }}
         errors={errors}
+        address={address}
+        // Fill an empty Address box with the picked place; an address the user typed is kept.
+        onPlacePicked={(place) => {
+          if (!address.trim()) setAddress(place.label.slice(0, 200));
+        }}
       />
       {generalError && (
         <p role="alert" className="text-sm text-danger">
