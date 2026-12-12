@@ -146,4 +146,4 @@ backend view (Swagger or SNS). Record twice, keep the better take; ≤ 7 min, MP
 ## 5. Hand-off with Mohit (C4)
 Quiet hours, sensitivity, and contact order live in **Services & settings** (C4). If Mohit demos first,
 confirm those are back to seed defaults before you start (or coordinate who owns the quiet-hours
-proof). His script: [`docs/C4_DEMO_RUNBOOK.md`](C4_DEMO_RUNBOOK.md). Do not redeploy between slots.
+proof). His script: [`C4_DEMO_RUNBOOK.md`](C4_DEMO_RUNBOOK.md). Do not redeploy between slots.

@@ -1,6 +1,6 @@
 # C4 live demo runbook — Mohit (≈ 7–8 minutes)
 
-**Understand the project first:** [`mohit/C4_AND_PROJECT_EXPLAINED.md`](../mohit/C4_AND_PROJECT_EXPLAINED.md)  
+**Understand the project first:** root [`README.md`](../../README.md) and [`docs/01_ARCHITECTURE.md`](../01_ARCHITECTURE.md).  
 **This file:** what to **say** and what to **click**, including a one-minute walkthrough of your C4 architecture diagram. Keep it simple. Satisfy the live-demo rubric (UI + backend + unit tests on EC2). Scenario **video** is separate (§6).
 
 **URL** http://44.226.166.194  
@@ -15,7 +15,7 @@
 | `iot@acme.test` | iot_staff | Third landing only |
 | `owner.sun@sunrise.test` | house_owner | Lockout only |
 
-**Tabs before you start:** (0) `C4_ARCHITECTURE.pptx` in presentation mode · (1) login private window · (2) ops already logged in optional · (3) JWKS · (4) jwt.io · (5) Swagger C4 · (6) laptop terminal for `make test-c4` · (7) EC2 SSH for `docker compose … ps`. Zoom 110%. Do **not** redeploy during the slot.
+**Tabs before you start:** (0) `docs/screenshots/c4-architecture.png` · (1) login private window · (2) ops already logged in optional · (3) JWKS · (4) jwt.io · (5) Swagger C4 · (6) laptop terminal for `make test-c4` · (7) EC2 SSH for `docker compose … ps`. Zoom 110%. Do **not** redeploy during the slot.
 
 ---
 
@@ -28,7 +28,7 @@
 | ☐ | Maple **Services & settings**: wellness on, quiet hours 22:00–07:00, sensitivity medium, 3 contacts |
 | ☐ | Laptop: `make test-c4` green once |
 | ☐ | EC2: all containers up (`caddy`, `c4-dashboard`, c1/c2/c3…) |
-| ☐ | `C4_ARCHITECTURE.pptx` or `C4_ARCHITECTURE.png` opens correctly in full-screen view |
+| ☐ | `docs/screenshots/c4-architecture.png` opens correctly in full-screen view |
 | ☐ | Rehearse this script **twice** with a timer |
 
 ---
@@ -39,9 +39,9 @@ Say the **Talk** lines out loud. Do the **Do** actions at the same time. Skip an
 
 ### Block A — C4 architecture walkthrough (0:00–1:15)
 
-**Do:** Open **`C4_ARCHITECTURE.pptx`** full-screen on your laptop (or open the PNG). Point to each part in this order: **top row → C4 backend → C1/C3/C2 → data stores**. Then switch to the HomeAI login tab.
+**Do:** Open **`docs/screenshots/c4-architecture.png`** full-screen on your laptop. Point to each part in this order: **top row → C4 backend → C1/C3/C2 → data stores**. Then switch to the HomeAI login tab.
 
-![C4 component architecture: frontend, Caddy on AWS EC2, C4 services, peer components, and data dependencies](C4_ARCHITECTURE.png)
+![C4 component architecture: frontend, Caddy on AWS EC2, C4 services, peer components, and data dependencies](../screenshots/c4-architecture.png)
 
 **Talk (about 60–70 seconds, natural pace):**
 > HomeAI is a smart-home safety platform that turns uploaded recordings into useful alerts. Before I show the features, here's how my C4 component fits into the system. **At the top**, users interact with our React application. Requests pass through Caddy, which runs alongside our services in Docker on AWS EC2. **In the center**, C4 has three responsibilities. First is **identity and access**: login, bcrypt password checks, RS256 JWT tokens, JWKS public keys, and role permissions. Second is **house configuration**: enabled services, quiet hours, sensitivity, and emergency contacts. Third is **dashboards**: role-specific views built from historical daily statistics and live counts. **On the right**, C1 receives clips, C3 classifies sounds using YAMNet, and C2 evaluates alert rules and sends emails using SNS. These components verify my JWTs; C2 reads my house settings and contacts, while my dashboard reads statistics from C1, C2 and C3. **At the bottom**, C4 uses PostgreSQL for accounts and settings, MongoDB for dashboard rollups, and AWS Secrets Manager for private signing keys. So my component provides secure access, configuration and visibility, rather than doing AI inference or sending alert emails.
@@ -53,7 +53,7 @@ Say the **Talk** lines out loud. Do the **Do** actions at the same time. Skip an
 - **C2 → C4-owned data:** C2 reads enabled services, sensitivity, quiet hours and ordered contacts through read-only database access.
 - **C4 dashboard ← C1/C2/C3:** It gathers alert, feed and detection counts and combines them with daily rollups.
 
-**If the Markdown image is missing:** Open `C4_ARCHITECTURE.png` directly, or present `C4_ARCHITECTURE.pptx`. Keep the diagram beside the runbook when you download the files.
+**If the Markdown image is missing:** Open `docs/screenshots/c4-architecture.png` directly. Keep the diagram beside the runbook when you download the files.
 
 ---
 

@@ -109,3 +109,8 @@ web/vite.config.d.ts
 .claude
 .cursor
 renuka/
+
+# Local scratch / personal notes (not product docs)
+mohit/
+*.tfvars.bak
+tfplan-*
