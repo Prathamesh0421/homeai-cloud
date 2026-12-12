@@ -236,7 +236,7 @@ playback URL returns presigned URL; `GET /feeds/stats` counts. Target coverage �
 Status 10 Nov 2026: the first four are checked by `make test-c1-full` (Postgres, Mongo, LocalStack)
 and on the local Docker stack (simulator start/stop, owner isolation with real C4 tokens). The UI
 pages (branch `c1/iot-ui`) work locally against LocalStack S3. Open: I-1 needs C3 running (EC2), and
-the UI on EC2 waits for the deploy (`docs/C1_DEMO_RUNBOOK.md` §0).
+the UI on EC2 waits for the deploy (`docs/runbooks/C1_DEMO_RUNBOOK.md` §0).
 
 ---
 ## 10. Deliverable #3 demo (C1)
